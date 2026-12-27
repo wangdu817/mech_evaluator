@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from pathlib import Path
 from dataclasses import replace
+from hashlib import sha256
 import math
 import os
 import re
 import xml.etree.ElementTree as ET
 
 from .models import (Condition, DataGroup, Experiment, ObservationSeries, Property,
-                     OBSERVABLES, file_hash)
+                     OBSERVABLES)
 from .units import to_si
 from ..path_io import absolute_path
 
@@ -95,7 +96,14 @@ def _uncertainty(observation, common, properties, row, y):
 
 def load_experiment(path):
     path = absolute_path(path)
-    text = path.read_text(encoding="utf-8-sig")
+    return parse_experiment(path, path.read_bytes())
+
+
+def parse_experiment(path, payload):
+    """Parse and identify one byte snapshot, without reopening its source."""
+    path = Path(path)
+    checksum = sha256(payload).hexdigest()
+    text = payload.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
         raise ValueError("DTD and entities are not allowed")
     root = ET.fromstring(text)
@@ -110,7 +118,7 @@ def load_experiment(path):
     if version_text not in {"2.6", "2.3"}:
         issues.append(f"Unsupported ReSpecTh version: {version_text}")
     common = [_property(n, f"common{i}") for i, n in enumerate(root.findall("commonProperties/property"))]
-    experiment_id = file_hash(path)[:16] + "-" + path.stem
+    experiment_id = checksum[:16] + "-" + path.stem
     groups, observations = [], []
     file_issues = list(issues)
     seen_groups = set()
@@ -131,7 +139,11 @@ def load_experiment(path):
             for field in point:
                 if field.tag in row:
                     row_issues.append(f"Duplicate dataPoint field {field.tag}")
-                row[field.tag] = float(field.text)
+                try:
+                    row[field.tag] = float(field.text)
+                except (ValueError, TypeError):
+                    row[field.tag] = math.nan
+                    row_issues.append(f"Invalid numeric field {field.tag}")
             if set(row) != set(ids):
                 row_issues.append("Incomplete/unknown fields")
             if not all(math.isfinite(v) for v in row.values()):
@@ -190,7 +202,7 @@ def load_experiment(path):
     ignition = root.find("ignitionType")
     if not groups or not observations:
         issues.append("No supported observations")
-    return Experiment(experiment_id, str(path), file_hash(path), version_text,
+    return Experiment(experiment_id, str(path), checksum, version_text,
         root.findtext("experimentType", ""), apparatus_data, bibliography, common, groups,
         observations, dict(ignition.attrib) if ignition is not None else {},
         [n.text or "" for n in root.findall("comment")], list(dict.fromkeys(issues)), text)
@@ -226,7 +238,7 @@ def resolve_condition(condition, config):
     return resolved
 
 
-def validate_experiment(experiment, model_config=None):
+def validate_experiment(experiment, model_config=None, *, selected_rows=None):
     config = model_config or {}
     issues = list(experiment.issues)
     if experiment.kind == "unsupported":
@@ -240,17 +252,32 @@ def validate_experiment(experiment, model_config=None):
         issues.append('Invalid ignition_fallback: choose temperature_gradient or none')
     if experiment.kind == 'profile' and experiment.apparatus.get('kind', '').lower() != 'shock tube':
         issues.append('Unsupported apparatus for concentration time profile: expected shock tube')
+    burner_boundary = None
     if experiment.kind == 'burner_profile':
         from .profile_inputs import validate_burner_inputs
-        issues.extend(validate_burner_inputs(experiment, config))
+
+        boundary_check = experiment if selected_rows is None else replace(experiment, groups=[])
+        boundary_errors = validate_burner_inputs(boundary_check, config)
+        issues.extend(boundary_errors)
+        if selected_rows is not None and not boundary_errors:
+            burner_boundary = config['burner_width'], config['temperature_profile']['temperature'][0]
     for group in experiment.groups:
         for i, condition in enumerate(group.conditions):
+            if selected_rows is not None and i not in selected_rows.get(group.id, ()):
+                continue
             condition = resolve_condition(condition, config)
             errors = list(condition.issues)
             if experiment.kind in {'profile', 'burner_profile'}:
                 expected_scan = 'time' if experiment.kind == 'profile' else 'distance'
                 if condition.scan_name != expected_scan or not math.isfinite(condition.scan_value) or condition.scan_value < 0:
                     errors.append(f'Missing/invalid nonnegative {expected_scan} coordinate')
+            if burner_boundary:
+                width, inlet_temperature = burner_boundary
+                if condition.scan_value > width:
+                    errors.append('Measurement outside burner domain')
+                if condition.temperature is not None and not math.isclose(
+                        condition.temperature, inlet_temperature, rel_tol=1e-6):
+                    errors.append('Inlet temperature conflicts with imposed T(z=0)')
             for name in ("temperature", "pressure"):
                 value = getattr(condition, name)
                 if value is None or not math.isfinite(value) or value <= 0:
@@ -266,9 +293,15 @@ def validate_experiment(experiment, model_config=None):
                     errors.append(f"Missing/invalid {name}")
             issues.extend(f"{group.id}:{i}: {e}" for e in errors)
     for series in experiment.observations:
-        if series.quantity in {"composition", "concentration"} and not series.species:
+        missing_species = series.quantity in {"composition", "concentration"} and not series.species
+        if missing_species and selected_rows is None:
             issues.append(f"Missing observed speciesLink: {series.id}")
         for i, value in zip(series.point_indices, series.y):
+            if selected_rows is not None:
+                if i not in selected_rows.get(series.group_id, ()):
+                    continue
+                if missing_species:
+                    issues.append(f"{series.group_id}:{i}: Missing observed speciesLink: {series.id}")
             if not math.isfinite(value) or value < 0:
                 issues.append(f"{series.group_id}:{i}: Invalid measurement: {series.id}")
             if series.quantity in {"ignition delay", "laminar burning velocity"} and value <= 0:
@@ -276,22 +309,49 @@ def validate_experiment(experiment, model_config=None):
     return list(dict.fromkeys(issues))
 
 
+def _excluded_experiment_directory(directory):
+    name = directory.name.casefold()
+    excluded = {'results', 'sessions', 'projects', 'dependencies', 'prepared',
+                'cache', 'tmp', 'temp', 'temporary', 'node_modules', '__pycache__',
+                'archive', 'archives', 'archived', 'backup', 'backups', 'history',
+                '历史归档', '归档', '备份'}
+    return (name.startswith('.') or name in excluded
+            or name.startswith(('archive-', 'archive_', 'backup-', 'backup_',
+                                'tmp-', 'tmp_', 'temp-', 'temp_'))
+            or any((directory / marker).is_file() for marker in
+                   ('session.json', 'project.json')))
+
+
+def is_generated_data_directory(directory):
+    """Identify project/session storage even when scanning starts inside it."""
+    directory = absolute_path(directory)
+    if _excluded_experiment_directory(directory):
+        return True
+    for parent in directory.parents:
+        if (parent / '.pyteck-development-cache.json').is_file():
+            return True
+        if parent.name in {'.cache', '.pyteck', 'dependencies', 'prepared'}:
+            return True
+        if any((parent / marker).is_file() for marker in ('session.json', 'project.json')):
+            return True
+        if (parent / '.pyteck-workspace.json').is_file():
+            return any(part in {'sessions', 'projects', 'results', '.pyteck'}
+                       for part in directory.relative_to(parent).parts)
+    return False
+
+
 def discover_experiments(root):
     """Find XML in arbitrary data folders, excluding archives and generated state."""
     root = absolute_path(root)
     if not root.is_dir():
         raise NotADirectoryError(f'实验目录不存在或不是文件夹：{root}')
-    excluded = {'results', 'node_modules', '__pycache__', 'archive', 'archives',
-                'archived', 'backup', 'backups', 'history', '历史归档', '归档', '备份'}
-
+    if is_generated_data_directory(root):
+        return []
     def skip(directory):
-        name = directory.name.casefold()
-        return (name.startswith('.') or name in excluded
-                or name.startswith(('archive-', 'archive_', 'backup-', 'backup_'))
-                or directory.is_symlink()
-                or getattr(directory, 'is_junction', lambda: False)()
+        return (_excluded_experiment_directory(directory)
                 or (directory / 'UPSTREAM.json').is_file()
-                or (directory / 'project.json').is_file())
+                or directory.is_symlink()
+                or getattr(directory, 'is_junction', lambda: False)())
 
     def failed(error):
         raise error
@@ -303,7 +363,8 @@ def discover_experiments(root):
             lowered = name.casefold()
             path = Path(folder) / name
             if (lowered.endswith('.xml') and not lowered.startswith('.')
-                    and '.draft.' not in lowered and '.new.' not in lowered
+                    and not lowered.startswith(('~', 'tmp-', 'tmp_', 'temp-', 'temp_'))
+                    and not any(token in lowered for token in ('.draft.', '.new.', '.tmp.', '.temp.', '.bak.'))
                     and not path.is_symlink()):
                 files.append(path)
     return sorted(files)

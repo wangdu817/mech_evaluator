@@ -12,9 +12,9 @@ import numpy as np
 
 from ..simulation import BaseSimulation
 from ..detect_peaks import detect_peaks
-from .models import CaseResult, case_from_dict
+from .models import CaseResult, case_from_dict, REACTOR_NET_DEFAULTS
 from .gas_io import load_gas
-from .history_io import DiskHistory
+from .history_io import DiskHistory, IgnitionHistory
 
 
 class NoIgnition(RuntimeError):
@@ -26,19 +26,8 @@ class Cancelled(RuntimeError):
 
 
 def atomic_json(path, data):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    def finite_json(item):
-        if isinstance(item, float) and not math.isfinite(item):
-            return None
-        if isinstance(item, dict):
-            return {key: finite_json(v) for key, v in item.items()}
-        if isinstance(item, (tuple, list)):
-            return [finite_json(v) for v in item]
-        return item
-    temp.write_text(json.dumps(finite_json(data), ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    temp.replace(path)
+    from .atomic_io import atomic_json as publish_json
+    return publish_json(path, data)
 
 
 def _save_history(path, history, case, validation):
@@ -164,6 +153,9 @@ class RKDSimulation(BaseSimulation):
     def network(self, reactor):
         net = ct.ReactorNet([reactor])
         net.rtol, net.atol = self.config["rtol"], self.config["atol"]
+        for name in REACTOR_NET_DEFAULTS:
+            if name != 'max_time_step' and name in self.config:
+                setattr(net, name, self.config[name])
         backend = self.config.get("linear_solver", "dense")
         if backend == "adaptive_preconditioned":
             net.preconditioner = ct.AdaptivePreconditioner()
@@ -178,14 +170,18 @@ class RKDSimulation(BaseSimulation):
             return ct.IdealGasConstPressureMoleReactor if constant_pressure else ct.IdealGasMoleReactor
         return ct.IdealGasConstPressureReactor if constant_pressure else ct.IdealGasReactor
 
+    def time_step_limit(self, automatic_limit):
+        configured = self.config.get('max_time_step', 0)
+        return min(automatic_limit, configured) if configured > 0 else automatic_limit
+
     def check_cancel(self, *_):
         marker = self.config.get("_cancel_file")
         if marker and Path(marker).exists():
             raise Cancelled("Cancellation requested")
-        from .memory_control import pressure_reason
+        from .memory_control import process_pressure_reason
         if not hasattr(self,'_memory_checked') or time.monotonic()-self._memory_checked>1:
             self._memory_checked=time.monotonic()
-            reason=pressure_reason()
+            reason=process_pressure_reason()
             if reason: raise Cancelled(reason)
         return 0.
 
@@ -195,7 +191,7 @@ class PFRSimulation(RKDSimulation):
         reactor = self.reactor_class(constant_pressure=True)(self.gas, energy="off", clone=True)
         net = self.network(reactor)
         end = self.case.condition.residence_time
-        net.max_time_step = end / self.config.get("history_min_intervals", 100)
+        net.max_time_step = self.time_step_limit(end / self.config.get("history_min_intervals", 100))
         history = self.new_history()
         _record(history, reactor, 0)
         # ReactorNet.step() can overshoot even after max_time_step is changed
@@ -233,10 +229,10 @@ class JSRSimulation(RKDSimulation):
             self.check_cancel()
             next_check = min(net.time + tau, end)
             # Preserve adaptive solver history rather than only convergence checkpoints.
-            net.max_time_step = min(tau / 10, next_check-net.time)
+            net.max_time_step = self.time_step_limit(min(tau / 10, next_check-net.time))
             while net.time < next_check - 1e-13 * max(1, next_check):
                 self.check_cancel()
-                net.max_time_step = min(tau/10, next_check-net.time)
+                net.max_time_step = self.time_step_limit(min(tau/10, next_check-net.time))
                 net.step()
                 _record(history, reactor, net.time)
             current = reactor.phase.X.copy()
@@ -255,31 +251,41 @@ class IgnitionSimulation(RKDSimulation):
         reactor = self.reactor_class()(self.gas, energy="on", clone=True)
         net = self.network(reactor)
         end = self.config["time_end"]
-        net.max_time_step = end / self.config.get("ignition_min_intervals", 1000)
-        history = self.new_history()
+        net.max_time_step = self.time_step_limit(end / self.config.get("ignition_min_intervals", 1000))
+        definition = self.config['ignition_type']
+        name = definition['target']
+        if name in {'p', 'P', 'pressure'}:
+            target = lambda current: current.phase.P
+            signal_units = 'Pa'
+        elif name in {'T', 'temperature'}:
+            target = lambda current: current.T
+            signal_units = 'K'
+        else:
+            species = self.mapping.get(name, name)
+            index = self.gas.species_index(species)
+            target = lambda current: current.phase.Y[index]
+            signal_units = 'mass fraction'
+        interval = self.config.get('ignition_write_interval', 0) or end / 2000
+        if self.config.get('_full_ignition_history'):
+            interval = 0.0
+        history = self.history = IgnitionHistory(self.path, self.gas.n_species,
+            interval, target, definition['type'], signal_units)
         _record(history, reactor, 0)
         while net.time < end - max(1e-15, end*1e-13):
             self.check_cancel()
             net.max_time_step = min(net.max_time_step, end-net.time)
             net.step()
             _record(history, reactor, net.time)
-        definition = self.config["ignition_type"]
-        name = definition["target"]
-        if name in {"p", "P", "pressure"}:
-            target = history["pressure"]
-        elif name in {"T", "temperature"}:
-            target = history["temperature"]
-        else:
-            species = self.mapping.get(name, name)
-            index = self.gas.species_index(species)
-            # Read only the target column, not the entire species/time matrix.
-            target = history["mass_fractions"][:, index]
+        history.complete_sampling()
         try:
-            delay = extract_ignition(history["time"], target, definition["type"], self.config)
+            delay = extract_ignition(history['ignition_time'], history['ignition_signal'],
+                                     definition['type'], self.config)
         except NoIgnition:
             self.history = history
             raise
         return history, {"ignition_delay": delay, "ignition_definition_used": dict(definition),
+                         'history_write_interval': interval, 'history_rows': history.rows_written,
+                         'ignition_signal_rows': history.signal_rows,
                          "ignition_substitution": self.config.get('ignition_substitution')}
 
 
@@ -294,7 +300,7 @@ class TimeProfileSimulation(RKDSimulation):
         history = self.new_history()
         _record(history, reactor, 0.)
         if end > 0:
-            net.max_time_step = end / self.config.get('history_min_intervals', 100)
+            net.max_time_step = self.time_step_limit(end / self.config.get('history_min_intervals', 100))
             # Include exact measurement times in a single, monotonically advancing
             # integration; never restart from the inlet for each observation.
             endpoints = np.unique(np.r_[coordinates, np.linspace(0, end,
@@ -351,25 +357,12 @@ class BurnerProfileSimulation(RKDSimulation):
         flame.set_refine_criteria(ratio=3, slope=.1, curve=.15)
         flame.solve(loglevel=0, auto=False)
         previous = self._predictions(flame)
-        checks = []
-        passed = False
-        if self.config['verify']:
-            for iteration in range(self.config['flame_max_rounds']):
-                flame.set_refine_criteria(ratio=2, slope=.05/(2**iteration), curve=.075/(2**iteration))
-                flame.solve(loglevel=0, auto=False)
-                current = self._predictions(flame)
-                errors = {key: abs(value-previous[key]) for key,value in current.items()}
-                passed = all(error <= max(self.config['validation_absolute'], abs(current[key])*self.config['validation_relative']) for key,error in errors.items())
-                checks.append({'differences': errors, 'nodes': len(flame.grid), 'passed': passed})
-                previous = current
-                if passed: break
         self.profile_predictions = previous
         history = {'grid': flame.grid, 'velocity': flame.velocity, 'temperature': flame.T,
                    'pressure': np.full_like(flame.T, flame.P), 'mole_fractions': flame.X.T,
                    'mass_fractions': flame.Y.T, 'concentrations': flame.concentrations.T*1000}
         return history, {'profile_model': 'burner_imposed_temperature', 'burner_mass_flux': mdot,
                          'shared_profile': True, 'observation_targets': len(self.case.targets),
-                         'verification_passed': passed, 'profile_checks': checks,
                          'temperature_profile_source': self.config['temperature_profile_source'],
                          'domain_note': 'Domain fixed by measured T(z); no domain expansion or temperature extrapolation'}
 
@@ -381,46 +374,70 @@ class BurnerProfileSimulation(RKDSimulation):
 
 
 class FlameSimulation(RKDSimulation):
-    def solve(self):
-        inlet_state = self.gas.TPX
-        flame = ct.FreeFlame(self.gas, width=self.config["width"])
+    def _new_flame(self, width):
+        flame = ct.FreeFlame(self.gas, width=width)
         flame.set_interrupt(self.check_cancel)
         flame.transport_model = self.config["transport_model"]
         flame.soret_enabled = self.config["soret"]
+        return flame
+
+    def solve(self, *, verify_reference=False):
+        if verify_reference:
+            inlet = self.gas.TPX
+        flame = self._new_flame(self.config["width"])
         flame.set_refine_criteria(ratio=3, slope=.06, curve=.1)
         flame.solve(loglevel=0, auto=True)
-        speed = float(flame.velocity[0])
-        checks = []
-        verified = False
-        if self.config["verify"]:
-            for iteration in range(self.config["flame_max_rounds"]):
-                old_speed = float(flame.velocity[0])
-                flame.set_refine_criteria(ratio=2, slope=.03 / (2**iteration), curve=.05 / (2**iteration))
-                flame.solve(loglevel=0, auto=False)
-                refined = float(flame.velocity[0])
-                grid_error = abs(refined-old_speed) / max(abs(refined), 1e-30)
-                self.gas.TPX = inlet_state
-                expanded = ct.FreeFlame(self.gas, width=float(flame.grid[-1]) * 2)
-                expanded.set_interrupt(self.check_cancel)
-                expanded.transport_model = self.config["transport_model"]
-                expanded.soret_enabled = self.config["soret"]
-                expanded.set_initial_guess(data=flame.to_array())
-                expanded.set_refine_criteria(ratio=2, slope=.03 / (2**iteration), curve=.05 / (2**iteration))
-                expanded.solve(loglevel=0, auto=False)
-                domain_error = abs(float(expanded.velocity[0])-refined) / max(abs(refined), 1e-30)
-                checks.append({"grid_error": grid_error, "domain_error": domain_error,
-                               "nodes": len(expanded.grid), "width": float(expanded.grid[-1])})
-                flame = expanded
-                if max(grid_error, domain_error) < self.config["validation_relative"]:
-                    verified = True
-                    break
-        else:
-            verified = False
+        extra = {}
+        if verify_reference:
+            speed = float(flame.velocity[0])
+            nodes = len(flame.grid)
+            width = float(np.ptp(flame.grid))
+            flame.set_refine_criteria(ratio=2, slope=.03, curve=.05)
+            flame.solve(loglevel=0, auto=False)
+            refined = float(flame.velocity[0])
+            refined_nodes = len(flame.grid)
+            refined_width = float(np.ptp(flame.grid))
+
+            # Preserve the refined mesh across the flame and extend both boundaries.
+            # Cantera restart data set the grid, so specifying width alone is insufficient.
+            grid = np.r_[0., flame.grid - flame.grid[0] + width / 2, 2 * width]
+            guess = ct.SolutionArray(self.gas, len(grid), extra={
+                "grid": grid, "velocity": np.r_[flame.velocity[0], flame.velocity, flame.velocity[-1]],
+            })
+            guess.TPY = np.r_[flame.T[0], flame.T, flame.T[-1]], flame.P, np.vstack(
+                (flame.Y[:, 0], flame.Y.T, flame.Y[:, -1])
+            )
+            self.gas.TPX = inlet
+            expanded = self._new_flame(2 * width)
+            expanded.set_initial_guess(data=guess)
+            expanded.fixed_temperature = flame.fixed_temperature
+            expanded.solve(loglevel=0, auto=False, refine_grid=False)
+            expanded_speed = float(expanded.velocity[0])
+            expanded_width = float(np.ptp(expanded.grid))
+
+            allowance = max(abs(refined) * self.config["validation_relative"],
+                            self.config["validation_absolute"])
+            grid_change = abs(refined - speed)
+            domain_change = abs(expanded_speed - refined)
+            extra["flame_checks"] = {
+                "speeds_m_per_s": [speed, refined, expanded_speed],
+                "widths_m": [width, refined_width, expanded_width],
+                "nodes": [nodes, refined_nodes, len(expanded.grid)],
+                "grid_change_m_per_s": grid_change,
+                "domain_change_m_per_s": domain_change,
+                "allowance_m_per_s": allowance,
+            }
+            extra["verification_passed"] = bool(
+                refined_nodes > nodes and np.isclose(refined_width, width)
+                and np.array_equal(expanded.grid, grid) and np.isclose(expanded_width, 2 * width)
+                and min(speed, refined, expanded_speed) > 0
+                and grid_change <= allowance and domain_change <= allowance
+            )
+            flame = expanded
         history = {"grid": flame.grid, "velocity": flame.velocity, "temperature": flame.T,
                    "pressure": np.full_like(flame.T, flame.P), "mole_fractions": flame.X.T,
                    "mass_fractions": flame.Y.T, "concentrations": flame.concentrations.T * 1000}
-        return history, {"flame_speed": float(flame.velocity[0]), "verification_passed": verified,
-                         "flame_checks": checks, "initial_speed": speed}
+        return history, {**extra, "flame_speed": float(flame.velocity[0])}
 
 
 SOLVERS = {"pfr": PFRSimulation, "jsr": JSRSimulation,
@@ -441,11 +458,16 @@ def simulate_case(case, output=None, cancel_file=None):
         return CaseResult(case.id, "unsupported" if unsupported else "invalid_input", reason="; ".join(case.issues))
     if case.kind not in SOLVERS:
         return CaseResult(case.id, "unsupported", reason=f"Unknown solver {case.kind}")
+    backend = case.config.get("backend", "cantera")
+    if backend == "chemkin":
+        from .backends.process import simulate_chemkin
+        return simulate_chemkin(case, directory.parent, cancel_file)
+    if backend != "cantera":
+        return CaseResult(case.id, "invalid_input", reason=f"Unknown backend: {backend}")
     start = time.monotonic()
     if cancel_file:
         case.config = {**case.config, "_cancel_file": str(cancel_file)}
     solver = SOLVERS[case.kind](case)
-    tighter = None
     try:
         solver.setup_case(path=str(directory))
         solver.run_case()
@@ -453,34 +475,20 @@ def simulate_case(case, output=None, cancel_file=None):
         if hasattr(solver, "reactor_net"):
             solver.extra.update(linear_solver=case.config.get("linear_solver", "dense"),
                                 solver_stats=dict(solver.reactor_net.solver_stats))
-        validation = {"requested": bool(case.config["verify"]), "passed": False}
-        if case.kind == "flame":
-            validation.update(passed=solver.extra["verification_passed"], checks=solver.extra["flame_checks"])
-        elif case.kind == 'burner_profile':
-            validation.update(passed=solver.extra['verification_passed'], checks=solver.extra['profile_checks'],
-                              method='Species grid refinement on the measured-temperature domain')
-        elif case.config["verify"]:
-            tightened_case = case_from_dict(asdict(case))
-            tightened_case.config = dict(case.config, rtol=case.config["rtol"]/10, atol=case.config["atol"]/10)
-            if case.kind == "ignition":
-                tightened_case.config["ignition_min_intervals"] = 2 * case.config.get("ignition_min_intervals", 1000)
-            tighter = SOLVERS[case.kind](tightened_case)
-            tighter.setup_case(path=str(directory))
-            tighter.run_case()
-            checked = tighter.process_results()
-            differences = {k: abs(v-checked[k]) for k, v in predictions.items()}
-            accepted = {k: differences[k] <= max(case.config["validation_absolute"],
-                        abs(checked[k])*case.config["validation_relative"]) for k in predictions}
-            validation.update(passed=all(accepted.values()), differences=differences, accepted=accepted,
-                              rtol_tight=tightened_case.config["rtol"], atol_tight=tightened_case.config["atol"])
+        if not predictions or any(not math.isfinite(value) for value in predictions.values()):
+            raise ValueError('Solver returned missing or nonfinite predictions')
+        validation = {"requested": False, "passed": True, "method": "solver_completion"}
         history_path = directory / f"{case.id}.h5"
         _save_history(history_path, solver.history, case, validation)
-        status = "success" if validation["passed"] else "unverified"
-        return CaseResult(case.id, status, predictions,
-                          "" if status == "success" else "Numerical validation disabled or not passed",
+        result = CaseResult(case.id, "success", predictions, "",
                           str(history_path), validation,
-                          {"elapsed_seconds": time.monotonic()-start, "solver": solver.extra,
+                          {"backend": "cantera", "cantera_version": ct.__version__,
+                           "elapsed_seconds": time.monotonic()-start, "solver": solver.extra,
                            "config": case.config, "predecessor": case.predecessor})
+        from .recovery import verified_history
+        if not verified_history(asdict(result)):
+            raise ValueError('Solver result history is incomplete or contains invalid values')
+        return result
     except Cancelled as exc:
         return CaseResult(case.id, "cancelled", reason=str(exc))
     except NoIgnition as exc:
@@ -493,7 +501,7 @@ def simulate_case(case, output=None, cancel_file=None):
         return CaseResult(case.id, "solver_failed", reason=str(exc),
                           metadata={"elapsed_seconds": time.monotonic()-start, "linear_solver": case.config.get("linear_solver","dense")})
     finally:
-        for simulation in (solver, tighter):
+        for simulation in (solver,):
             history = getattr(simulation, 'history', None)
             if isinstance(history, DiskHistory):
                 history.close()

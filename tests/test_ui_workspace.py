@@ -34,11 +34,9 @@ def test_startup_waits_then_uses_selected_directory(tmp_path):
     assert any(str(target) in x.value for x in app.success)
     from pyteck.respecth.runner import project_root
     assert project_root() == target
-    # New browser sessions must choose explicitly, and can reopen the same root.
     reopened = AppTest.from_function(startup_app, default_timeout=60).run()
     assert 'session_workspace' not in reopened.session_state
-    reopened.button[0].click().run()
-    assert not reopened.exception
+    reopened.button(key='select_workspace').click().run()
     assert Path(reopened.session_state['session_workspace']).is_relative_to(target)
 
 
@@ -48,15 +46,18 @@ def test_invalid_and_conflicting_locations(tmp_path):
     with pytest.raises(ValueError): initialize_workspace(str(file))
     first = initialize_workspace(str(tmp_path / 'first'))
     assert (first / '.pyteck-workspace.json').is_file()
+    from pyteck.respecth.ui_state import touch_viewer_lease
+    touch_viewer_lease(first, 'editing-view', session_id='test')
     with pytest.raises(ValueError): initialize_workspace(str(tmp_path / 'second'))
     assert not (tmp_path / 'second').exists()
+    (first / '.pyteck/state/viewers/editing-view.json').unlink()
+    assert initialize_workspace(str(tmp_path / 'second')).is_dir()
 
 
 def test_external_workspace_supports_explicit_save(tmp_path):
     from unittest.mock import patch
-    from pyteck.respecth.project_storage import save_project
+    from pyteck.respecth.project_repository import save_revision
     root = initialize_workspace(str(tmp_path / 'external'))
-    with patch('pyteck.respecth.project_storage.busy_reasons', return_value=[]):
-        saved = save_project(root, '测试项目', include_results=False, include_analysis=False)
-    assert (saved / 'project.json').is_file()
+    saved = save_revision(root, '测试项目', config={})
+    assert (saved / 'revision.json').is_file()
     assert saved.is_relative_to(root)

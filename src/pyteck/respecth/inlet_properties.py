@@ -13,12 +13,7 @@ def _atoms(path, phase, stamp, size):
                for e in ('C','H','O','S')} for s in gas.species_names}
 
 
-def inlet_equivalence_ratio(condition, mechanism=None):
-    """Cantera's total-element oxygen required / oxygen available definition.
-
-    N is treated as N2; O bound in NO/H2O/CO2 is included, as in the
-    no-stream-arguments Cantera definition. No fuel/oxidizer streams guessed.
-    """
+def _composition_atoms(condition, mechanism=None):
     composition=condition.composition
     if not composition or any(not math.isfinite(x) or x<0 for x in composition.values()):
         raise ValueError('Invalid inlet mole fractions')
@@ -37,7 +32,14 @@ def inlet_equivalence_ratio(condition, mechanism=None):
             atom={}
             for element,count in tokens: atom[element]=atom.get(element,0)+int(count or 1)
             atoms[species]=atom
+    return atoms, aliases
+
+
+def inlet_equivalence_ratio(condition, mechanism=None):
+    """Total-element oxygen required / available, including bound oxygen."""
+    atoms, aliases = _composition_atoms(condition, mechanism)
     totals={e:0. for e in ('C','H','O','S')}
+    composition = condition.composition
     for species,x in composition.items():
         if x==0: continue
         name=aliases.get(species,species)
@@ -45,3 +47,35 @@ def inlet_equivalence_ratio(condition, mechanism=None):
         for element in totals: totals[element]+=x*atoms[name].get(element,0.)
     if totals['O']<=0: raise ValueError('No available oxygen; equivalence ratio undefined')
     return (2*totals['C']+.5*totals['H']+2*totals['S'])/totals['O']
+
+
+def inlet_mixture_signature(condition, mechanism=None):
+    """Describe fuel/blend identity without treating phi as the whole mixture."""
+    atoms, aliases = _composition_atoms(condition, mechanism)
+    canonical = {}
+    for name, value in condition.composition.items():
+        target = aliases.get(name, name)
+        canonical[target] = canonical.get(target, 0.) + value
+    fuel, diluent, other = {}, {}, {}
+    oxygen = 0.
+    for name, value in canonical.items():
+        if not value:
+            continue
+        atom = atoms.get(name)
+        if atom is None:
+            raise ValueError(f'Elemental composition unavailable: {name}')
+        demand = 2*atom.get('C', 0) + .5*atom.get('H', 0) + 2*atom.get('S', 0) - atom.get('O', 0)
+        if demand > 1e-12:
+            fuel[name] = value
+        elif name.upper() == 'O2':
+            oxygen += value
+        elif name.upper() in {'N2', 'AR', 'HE', 'CO2', 'H2O'}:
+            diluent[name.upper()] = value
+        else:
+            other[name] = value
+    def blend(values):
+        total = sum(values.values())
+        return {name:value/total for name, value in sorted(values.items())} if total else {}
+    return {'phi':inlet_equivalence_ratio(condition, mechanism), 'oxygen':oxygen,
+            'fuel':sum(fuel.values()), 'fuel_blend':blend(fuel),
+            'diluent_blend':blend(diluent), 'other':other}

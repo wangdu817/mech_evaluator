@@ -10,7 +10,8 @@ import zipfile
 from pyteck.respecth.cache_maintenance import contained,files_under,busy_reasons
 
 ROOT=Path(__file__).resolve().parents[1]
-RELEASE=ROOT.parent/'pyteck-respecth-release'
+from pyteck._version import __version__
+RELEASE=ROOT.parent/('pyteck-respecth-release-'+__version__)
 TOOLS=('launch_ui.py','restart_idle_ui.py','cleanup_project.py','manage_cache.py',
        'clean_stale_logs.py','acceptance_smoke.py','make_examples.py')
 FILES=('LICENSE','CITATION.md','CITATION.cff','CHANGELOG.md','CODE_OF_CONDUCT.md',
@@ -21,14 +22,14 @@ README='''# PyTeCK–ReSpecTh 机理评估与后处理
 
 ## 安装与启动
 
-需要 Python 3.10 或更新版本，Cantera 3.2 和 Streamlit 1.65 或更新版本（依赖由安装命令解析）。Windows 首次运行 `powershell -ExecutionPolicy Bypass -File setup.ps1`，再双击 `一键启动.bat`。也可在自己的虚拟环境中运行：
+需要 Python 3.12 或更新版本，Cantera 3.2 和 Streamlit 1.65 或更新版本（依赖由安装命令解析）。Windows 首次运行 `powershell -ExecutionPolicy Bypass -File setup.ps1`，再双击 `一键启动.bat`。也可在自己的虚拟环境中运行：
 
 ```shell
 python -m pip install .
 python -m streamlit run src/pyteck/respecth/app.py --server.address 127.0.0.1
 ```
 
-首次页面没有历史结果。自行选择实验 XML 与 YAML / CHEMKIN 机理，预检查条件后运行。新结果默认暂存会话，需要时通过“保存项目”明确保存。批量结果只保留预测值、验证信息及入口/出口状态；需要完整计算域的单点诊断临时重建并清理。详见 docs/guides。
+全新打开页面先选择工作目录，再选择新建项目、加载项目或临时会话与清理；同一标签页刷新直接恢复当前会话和后台任务，不重复启动计算。临时会话列表只读元信息，恢复或清理时才处理选中的会话。侧栏显示当前项目名称。自行选择实验 XML 与 YAML / CHEMKIN 机理，预检查条件后运行。新结果默认暂存会话，需要时通过“保存项目”明确保存。批量结果只保留预测值、验证信息及入口/出口状态；需要完整计算域的单点诊断临时重建并清理。详见 docs/guides。
 
 ## 可复现示例
 
@@ -39,7 +40,7 @@ pyteck-respecth run examples/respecth/demo.yaml
 
 示例使用合成数据和 Cantera 的公开氢气/GRI-Mech 机理，只验证软件流程，不代表甲胺实验预测验证。实际实验数据与用户机理不随本发布包分发；复现实验预测需要自行提供输入和模型假设。
 
-物种图默认每个物种一个子图；实验用点、模拟用线。同工况线点同色，多机理可对比；宏观工况可叠加或分子图。工况说明和当量比从实际条件计算。所有组分采用实际摩尔分数，不做除水归一化。
+物种图默认每个物种一个子图；实验用点、模拟用线，图例使用 Exp. 和 Predicted (机理名)。图片列表按数据集名称显示。宏观量默认每个 set 单独成图；“图表展示方式 → 合成图”提供智能筛选与自由组合，另行保存多 set 同轴图。共同工况只显示一次，合成图图例补充第二变量，颜色区分工况、线型区分机理。组合随项目保存加载。工况说明和当量比从实际条件计算；满足固定 O₂ 或燃料浓度及共同燃料/稀释气配比时，可用 φ 代替混合气变化。所有组分采用实际摩尔分数，不做除水归一化。
 
 ## 验证与限制
 
@@ -62,14 +63,15 @@ def prepare():
     shutil.copy2(ROOT/'.streamlit/config.toml',RELEASE/'.streamlit/config.toml')
     (RELEASE/'tools').mkdir()
     for name in TOOLS: shutil.copy2(ROOT/'tools'/name,RELEASE/'tools'/name)
-    shutil.copytree(ROOT/'docs/guides',RELEASE/'docs/guides',ignore=ignore)
+    shutil.copytree(ROOT/'docs/guides',RELEASE/'docs/guides',
+                    ignore=shutil.ignore_patterns('*SPEC.md', '*PLAN.md'))
     for name in ('h2o2-shocktube',):
         if (ROOT/'examples'/name).exists(): shutil.copytree(ROOT/'examples'/name,RELEASE/'examples'/name,ignore=ignore)
     example=RELEASE/'examples/respecth';example.mkdir(parents=True,exist_ok=True)
     for path in (ROOT/'examples/respecth').iterdir():
         if path.name=='mechanisms': shutil.copytree(path,example/path.name,ignore=ignore)
         elif path.name=='demo.yaml' or path.name.startswith('synthetic-'): shutil.copy2(path,example/path.name)
-    shutil.copy2(ROOT/'README.md',RELEASE/'README_UPSTREAM.md')
+    shutil.copy2(ROOT/'docs/upstream/README.md',RELEASE/'README_UPSTREAM.md')
     for name in ('README.md','README_ReSpecTh.md'): (RELEASE/name).write_text(README,encoding='utf-8')
     (RELEASE/'DELIVERY.md').write_text('# 发布版\n\n本目录不含用户数据、机理副本、计算产物、开发缓存或本机环境。安装、使用及限制见 README.md。发布核验见 RELEASE_CHECKS.json。\n',encoding='utf-8')
     (RELEASE/'SPEC.md').write_text('# 功能范围\n\nReSpecTh v2.6 读取、Cantera 机理校验及 PFR/JSR/点火/层流火焰计算、多机理评分绘图、可取消与恢复的进程任务、显式项目保存、单点原生敏感性及全域 PFR ROP。\n\n默认仅保留绘图评分所需预测及端点状态，完整域按需重建。实验 XML 只读。模型假设、错误状态、数值验证与输入来源必须可追溯。首版不提供自动机理优化与 XML 写入。\n',encoding='utf-8')
@@ -145,7 +147,7 @@ def finalize():
         entries.append({'file':path.relative_to(RELEASE).as_posix(),'bytes':path.stat().st_size,
             'sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
     (RELEASE/'RELEASE_MANIFEST.json').write_text(json.dumps(entries,ensure_ascii=False,indent=2),encoding='utf-8')
-    archive=RELEASE.with_suffix('.zip')
+    archive=Path(str(RELEASE)+'.zip')
     if archive.exists(): raise ValueError('Release ZIP already exists; refusing overwrite')
     with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as output:
         for path in sorted(files_under(RELEASE)): output.write(path,RELEASE.name+'/'+path.relative_to(RELEASE).as_posix())
@@ -153,5 +155,10 @@ def finalize():
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('action',choices=['prepare','purge','finalize'])
-    {'prepare':prepare,'purge':purge,'finalize':finalize}[parser.parse_args().action]()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=['prepare', 'purge', 'finalize'])
+    parser.add_argument('--output', type=Path)
+    args = parser.parse_args()
+    if args.output:
+        RELEASE = args.output.resolve()
+    {'prepare': prepare, 'purge': purge, 'finalize': finalize}[args.action]()

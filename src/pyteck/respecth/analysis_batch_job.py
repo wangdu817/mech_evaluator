@@ -12,15 +12,20 @@ from .runner import project_root
 
 def run_batch(path):
     path=Path(path).resolve(); directory=path.parent
-    if not directory.is_relative_to(project_root()/'results/analysis-batches'):
-        raise ValueError('Analysis batches must stay in project results/analysis-batches')
+    from .workspace_access import require_writer
+    require_writer(directory)
+    from .project_storage import writable_analysis_directory
+    writable_analysis_directory(project_root(),directory,'analysis-batches')
     jobs=json.loads(path.read_text(encoding='utf-8'))['jobs']
+    from .analysis_support import require_analysis_backend
+    for item in jobs:
+        require_analysis_backend(json.loads(Path(item['job']).read_text(encoding='utf-8'))['case'])
     statuses=[]; cancelled=False
     for i,item in enumerate(jobs):
         job=Path(item['job']).resolve()
-        cached_project=job.is_relative_to(project_root()/'results/projects') and (job.parent/'report.json').is_file()
-        if not job.is_relative_to(project_root()/'results/analysis') and not cached_project:
-            raise ValueError('Analysis job outside project')
+        cached_project=False
+        if not cached_project:
+            writable_analysis_directory(project_root(),job.parent)
         if (directory/'CANCEL').exists(): cancelled=True; break
         report_path=job.parent/'report.json'
         saved=json.loads(report_path.read_text(encoding='utf-8')) if report_path.exists() else {}
@@ -61,9 +66,11 @@ def run_batch(path):
         finally:
             if child.poll() is None: child.terminate();child.wait(timeout=10)
         saved=json.loads(report_path.read_text(encoding='utf-8')) if report_path.exists() else {}
-        statuses.append({'directory':str(job.parent),'status':saved.get('status','failed'),'cached':False})
+        statuses.append({'directory':str(job.parent),'status':saved.get('status','failed'),
+                         'reason':saved.get('reason','') if saved else '分析进程未生成报告，请查看 analysis.log',
+                         'cached':False})
         if cancelled: break
-    report={'status':'cancelled' if cancelled else 'completed',
+    report={'status':'cancelled' if cancelled else 'failed' if any(s['status']!='completed' for s in statuses) else 'completed',
             'analysis_directories':[s['directory'] for s in statuses if s['status']=='completed'],
             'jobs':statuses,'total':len(jobs),'pending':len(jobs)-len(statuses)}
     atomic_json(directory/'report.json',report)

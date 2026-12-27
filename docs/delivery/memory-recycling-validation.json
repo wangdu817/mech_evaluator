@@ -1,0 +1,31 @@
+{
+  "actual_cases": 40,
+  "mechanism": "26052206_ct",
+  "status_counts": {
+    "success": 40
+  },
+  "worker_recycles": [
+    {
+      "completed_cases": 32,
+      "reason": "Scheduled task-count recycling",
+      "memory_after_shutdown": {
+        "available": 13370974208,
+        "total": 34060619776,
+        "commit_available": 47947661312
+      }
+    }
+  ],
+  "elapsed_seconds": 161.0124676999999,
+  "end_memory": {
+    "available": 13396676608,
+    "total": 34060619776,
+    "commit_available": 48621305856
+  },
+  "resume_cache_hits": 40,
+  "resume_new_submissions": 0,
+  "original_user_manifest_unchanged": true,
+  "retained_history_hashes_unchanged_on_resume": true,
+  "related_tests_passed": 23,
+  "live_service_reloaded": true,
+  "original_service_url": "http://127.0.0.1:8502/"
+}

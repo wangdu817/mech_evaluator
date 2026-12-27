@@ -172,15 +172,25 @@ class RunConfig:
     figure: dict = field(default_factory=dict)
     workers: int = 0
     flame_workers: int = 2
+    task_timeout_seconds: float = 7200
     retry_failed: bool = False
     reuse_results: list[str] = field(default_factory=list)
+    selector: dict | None = None
 
     @classmethod
     def from_dict(cls, data: dict, base: Path | None = None):
-        data = clean_obsolete_options(data)
-        if data.get("schema_version", 1) != SCHEMA_VERSION:
-            raise ValueError("Unsupported configuration schema_version")
+        selector_data = data.get('selector')
+        has_selector = 'selector' in data
+        data = clean_obsolete_options({key: value for key, value in data.items() if key != 'selector'})
+        version = data.get("schema_version", SCHEMA_VERSION)
+        if type(version) is not int or version not in {SCHEMA_VERSION, 2}:
+            raise ValueError(f"Unsupported configuration schema_version: {version!r}")
+        if version == SCHEMA_VERSION and has_selector:
+            raise ValueError("selector requires configuration schema_version 2")
         root = base or Path.cwd()
+        from .backends.config import validate_backend_config
+        data["solver"] = validate_backend_config(
+            data.get("solver", {}), data.get("dataset_configs", {}), base=root)
         def resolve(p):
             path = Path(p).expanduser()
             return str(absolute_path(root / path if not path.is_absolute() else path))
@@ -192,17 +202,32 @@ class RunConfig:
             for key in ("path", "thermo", "transport"):
                 if mechanism.get(key):
                     mechanism[key] = resolve(mechanism[key])
-        if not data["datasets"] or not data["mechanisms"]:
+        if version == SCHEMA_VERSION and (not data["datasets"] or not data["mechanisms"]):
             raise ValueError("Select at least one dataset and mechanism")
         ids = [m["id"] for m in data["mechanisms"]]
         if len(ids) != len(set(ids)):
             raise ValueError("Mechanism IDs must be unique")
+        if version == 2:
+            from .scope_selector import normalize_selector
+
+            selector = normalize_selector(selector_data, resolve)
+            if not {item["path"] for item in selector["datasets"]}.issubset(data["datasets"]):
+                raise ValueError("selector dataset is outside the configured datasets")
+            if not set(selector["mechanisms"]).issubset(ids):
+                raise ValueError("selector mechanism is outside the configured mechanisms")
+            data["selector"] = selector
         if data.get("workers", 0) < 0 or data.get("flame_workers", 2) < 1:
             raise ValueError("Invalid worker limits")
+        timeout = data.get('task_timeout_seconds', 7200)
+        if isinstance(timeout, bool) or not finite(timeout) or timeout <= 0:
+            raise ValueError('task_timeout_seconds 必须为大于零的有限秒数')
         return cls(**data)
 
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        if self.selector is None:
+            data.pop('selector')
+        return data
 
 
 DEFAULT_SOLVER = {
@@ -213,6 +238,8 @@ DEFAULT_SOLVER = {
     "soret": False, "width": .03, "flame_max_rounds": 3,
     "energy": "off",
 }
+
+from .solver_options import REACTOR_NET_DEFAULTS
 
 
 def clean_obsolete_options(value):

@@ -25,6 +25,8 @@ from .history_io import DiskHistory
 
 def history_coordinates(case, result):
     """Small scalar vector only; never load the entire species matrix."""
+    from .analysis_support import require_analysis_backend
+    require_analysis_backend(case)
     if result.case_id != case.id or result.status != 'success' or not result.validation.get('passed'):
         raise ValueError('Analysis requires a matching, numerically verified successful result')
     with h5py.File(result.history_path, 'r') as history:
@@ -53,11 +55,22 @@ def reaction_contributions(gas, species):
     return formation, destruction, net, error
 
 
-def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel_file=None, *, _refinement=0):
+def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel_file=None, *, _refinement=0, rop_mode=None):
+    if case.config.get('backend', 'cantera') == 'chemkin':
+        from .backends.rop import compute_rop as chemkin_rop
+        return chemkin_rop(case, result, species, row, top_n, profile_points, cancel_file, rop_mode=rop_mode)
+    from .analysis_support import require_analysis_backend
+    require_analysis_backend(case)
+    mode = rop_mode or ('integral' if case.kind in {'pfr', 'flame', 'burner_profile'} else 'point')
+    if mode not in {'integral', 'point'}:
+        raise ValueError('ROP mode must be integral or point')
+    integral = mode == 'integral'
     key, coordinate = history_coordinates(case, result)
+    if integral and (len(coordinate) < 2 or np.any(np.diff(coordinate) <= 0)):
+        raise ValueError('ROP integration requires an increasing complete trajectory')
     if not 0 <= row < len(coordinate):
         raise ValueError('Selected history row is outside the stored trajectory')
-    if case.kind=='pfr' and (len(coordinate)<2 or np.any(np.diff(coordinate)<=0)
+    if integral and case.kind=='pfr' and (len(coordinate)<2 or np.any(np.diff(coordinate)<=0)
             or abs(coordinate[0])>1e-12 or not math.isclose(coordinate[-1],case.condition.residence_time,rel_tol=1e-8,abs_tol=1e-12)):
         raise ValueError('PFR integration requires the complete inlet-to-outlet time domain')
     gas = load_gas(case.mechanism.path, case.mechanism.phase)
@@ -68,7 +81,7 @@ def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel
         state(history, row)
         formation, destruction, net, error = reaction_contributions(gas, mapped)
         quadrature = None
-        if case.kind == 'pfr':
+        if integral:
             # Integrate ALL stored states, not the reduced plotting profile.
             # Only two rate vectors are held at a time, regardless of trajectory length.
             totals = np.zeros((3, gas.n_reactions))
@@ -76,7 +89,7 @@ def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel
             previous = coarse_previous = None
             coarse_time = float(coordinate[0])
             balance_integral = 0.
-            inlet_volume = float(history['volume'][0])
+            inlet_volume = float(history['volume'][0]) if 'volume' in history else 1.
             volume_weighted_net = 0.
             previous_weighted = previous_balance = 0.
             for index, current_time in enumerate(coordinate):
@@ -86,7 +99,7 @@ def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel
                 f, d, n, current_error = reaction_contributions(gas, mapped)
                 rates = np.asarray([f, d, n])
                 balance = float(gas.net_production_rates[gas.species_index(mapped)]*1000)
-                weighted = balance * float(history['volume'][index]) / inlet_volume
+                weighted = balance * (float(history['volume'][index]) / inlet_volume if 'volume' in history else 1.)
                 error = max(error, current_error)
                 if previous is not None:
                     dt = float(current_time-coordinate[index-1])
@@ -130,7 +143,7 @@ def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel
                             'net':[float(current[i]) for i in selected]})
         state(history, row)
         snapshot = {'temperature':float(gas.T), 'pressure':float(gas.P), 'coordinate':float(coordinate[row])}
-    if quadrature and not quadrature['passed'] and _refinement<2:
+    if quadrature and not quadrature['passed'] and _refinement<2 and case.kind=='pfr':
         # Saved output grids can miss sharp entrance chemistry. Reintegrate the
         # same physical case locally with denser output, never overwrite cache.
         import tempfile
@@ -154,13 +167,13 @@ def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel
                     if baseline is not None and value is not None and abs(value-baseline)>max(abs(baseline)*.01,case.config.get('validation_absolute',1e-10)):
                         raise ValueError('PFR integration refinement changed the cached outlet observable')
                 final_row=len(history['time'])-1
-            output=compute_rop(local,refined,species,final_row,top_n,profile_points,cancel_file,_refinement=_refinement+1)
+            output=compute_rop(local,refined,species,final_row,top_n,profile_points,cancel_file,_refinement=_refinement+1,rop_mode=mode)
         output['quadrature'].setdefault('refinement',[]).insert(0,{'source_rows':len(coordinate),'refined_intervals':intervals,'source_difference':quadrature['coarsened_absolute_difference']})
         output['quadrature']['original_history_unchanged']=True
         return output
     return {'species':species, 'mechanism_species':mapped, 'row':row, 'coordinate_kind':key,
-            'rate_unit':'mol/m3' if case.kind == 'pfr' else 'mol/m3/s', 'snapshot':snapshot, 'rows':rows, 'profile':profile,
-            'aggregation':'domain_integral' if case.kind == 'pfr' else 'local_state', 'quadrature':quadrature,
+            'rate_unit':('mol/m2/s' if key=='grid' else 'mol/m3') if integral else 'mol/m3/s', 'snapshot':snapshot, 'rows':rows, 'profile':profile,
+            'aggregation':'domain_integral' if integral else 'local_state', 'quadrature':quadrature,
             'profile_rate_unit':'mol/m3/s',
             'profile_reaction_indices':selected, 'profile_sampling':'up to 200 original stored states; selected row included',
             'totals':{'formation':total_formation, 'destruction':total_destruction, 'net':float(sum(net))},
@@ -170,11 +183,18 @@ def compute_rop(case, result, species, row, top_n=15, profile_points=200, cancel
 
 def _solve_observable(case, target_key, workdir, reaction_index=None, multiplier=1., cancel_file=None):
     """Reuse the exact physical solver; apply multipliers AFTER reactor cloning."""
+    from .analysis_support import require_cantera_analysis as require_analysis_backend
+    require_analysis_backend(case)
     local = case_from_dict(copy.deepcopy(asdict(case)))
     local.config = {**local.config, 'rtol':local.config['rtol']/10,
                     'atol':local.config['atol']/10, '_cancel_file':str(cancel_file or '')}
     base_class = SOLVERS[local.kind]
     class Perturbed(base_class):
+        def solve(self):
+            if local.kind == 'flame':
+                return super().solve(verify_reference=True)
+            return super().solve()
+
         def check_cancel(self, *args):
             now = time.monotonic()
             if now-getattr(self,'last_memory_check',0)>1:
@@ -198,7 +218,8 @@ def _solve_observable(case, target_key, workdir, reaction_index=None, multiplier
             solver.gas.set_multiplier(multiplier, reaction_index)
         solver.run_case()
         if local.kind == 'flame' and not solver.extra.get('verification_passed'):
-            raise ValueError('Perturbed flame did not pass grid/domain verification')
+            raise ValueError('Perturbed flame did not pass grid/domain verification: '
+                             + str(solver.extra['flame_checks']))
         value = solver.process_results()[target_key]
         if not math.isfinite(value):
             raise ValueError('Perturbed observable is not finite')
@@ -234,6 +255,12 @@ def compute_sensitivity(case, result, target_key, reaction_indices, directory, d
 
     delta is retained only for API compatibility and is not used by this method.
     """
+    if case.config.get('backend', 'cantera') == 'chemkin':
+        from .backends.analysis import compute_sensitivity as chemkin_sensitivity
+        return chemkin_sensitivity(case, result, target_key, reaction_indices, directory,
+                                   floor=floor, cancel_file=cancel_file, progress=progress)
+    from .analysis_support import require_analysis_backend
+    require_analysis_backend(case)
     from .native_analysis import native_reactor, native_flame, guard
     if case.kind == 'burner_profile':
         raise ValueError('Burner species adjoint sensitivity is not implemented; use ROP or profile comparison')
@@ -293,6 +320,8 @@ def compute_sensitivity(case, result, target_key, reaction_indices, directory, d
 
 
 def analysis_identity(case, result, settings):
+    from .analysis_support import require_analysis_backend
+    require_analysis_backend(case)
     sources = [Path(__file__), Path(__file__).with_name('analysis_job.py'), Path(__file__).with_name('native_analysis.py')]
     return digest({'case':asdict(case), 'result':asdict(result), 'settings':settings,
         'prepared_yaml_sha256':file_hash(case.mechanism.path), 'history_sha256':file_hash(result.history_path),
@@ -303,6 +332,8 @@ def analysis_identity(case, result, settings):
 
 def _native_temperature(case, reaction_indices, reference_time, tighten, cancel_file=None, directory=None):
     """Cantera forward sensitivities at one fixed physical time, no history matrix."""
+    from .analysis_support import require_cantera_analysis as require_analysis_backend
+    require_analysis_backend(case)
     if case.kind!='ignition' or not 0<reference_time<=case.config['time_end']:
         raise ValueError('Temperature proxy requires ignition and an internal positive fixed time')
     local=case_from_dict(copy.deepcopy(asdict(case)))
@@ -330,6 +361,12 @@ def _native_temperature(case, reaction_indices, reference_time, tighten, cancel_
 
 
 def compute_temperature_sensitivity(case,result,reaction_indices,reference_time,cancel_file=None,progress=None,*,isolated=True,directory=None):
+    if case.config.get('backend', 'cantera') == 'chemkin':
+        from .backends.analysis import compute_temperature_sensitivity as chemkin_temperature
+        return chemkin_temperature(case, result, reaction_indices, reference_time,
+                                   directory=directory, cancel_file=cancel_file, progress=progress)
+    from .analysis_support import require_analysis_backend
+    require_analysis_backend(case)
     _,times=history_coordinates(case,result)
     indices=list(dict.fromkeys(reaction_indices))
     gas=load_gas(case.mechanism.path,case.mechanism.phase)

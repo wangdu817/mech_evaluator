@@ -5,7 +5,8 @@
     "87dbabcea5e06bd4d17e6d3d3747946904ef9966586c643ca62eebde249fd95a": "0c5bb1a404a637f07b5b47f72012591d2a96625befd7eb3fd0bd5c9348ed6e83",
     "c66d8b7b557c67a2b4136d255ee0a252bc4991272aa058b6525a1aa9bd55dcbc": "0c5bb1a404a637f07b5b47f72012591d2a96625befd7eb3fd0bd5c9348ed6e83",
     "a5ac5eed50c1c9822ccd4586cbe775ab2dfd038c385339424aae6b952f807fb4": "0c5bb1a404a637f07b5b47f72012591d2a96625befd7eb3fd0bd5c9348ed6e83",
-    "da607d32aa474b7037a80e766d0df8a55b1e4dfb433cdb1530492ce90465b81c": "0c5bb1a404a637f07b5b47f72012591d2a96625befd7eb3fd0bd5c9348ed6e83"
+    "da607d32aa474b7037a80e766d0df8a55b1e4dfb433cdb1530492ce90465b81c": "0c5bb1a404a637f07b5b47f72012591d2a96625befd7eb3fd0bd5c9348ed6e83",
+    "4c05a3ad580dbf0b1da9190f0ba6860085622bc8ff1883058f6b408b48a64769": "bdb8e4ccbaf756a404f5c3ee3494d816470fc03c48e56d291c0fe7bd5dec3909"
   },
   "reason": "Exact audited storage-only revision: full histories streamed; integration models, tolerances, equations and point extraction unchanged",
   "validation": "Two actual mechanisms x PFR/JSR/ignition: all predictions identical; numerical tests passed",
@@ -54,5 +55,10 @@
       "extract_ignition",
       "_save_history"
     ]
+  },
+  "solver_completion_policy": {
+    "engine": "4c05a3ad580dbf0b1da9190f0ba6860085622bc8ff1883058f6b408b48a64769",
+    "base_engine": "bdb8e4ccbaf756a404f5c3ee3494d816470fc03c48e56d291c0fe7bd5dec3909",
+    "change": "Retired optional numerical re-solves. Baseline equations, extraction and integrator settings retained. Completed legacy results accepted after history integrity checks."
   }
 }

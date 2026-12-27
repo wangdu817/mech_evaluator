@@ -4,13 +4,37 @@ from collections import Counter
 
 
 def scope_summary(manifest, configured, selected):
-    actual = sorted({c['mechanism']['id'] for c in manifest['cases']})
-    loaded = {str(Path(e['path']).resolve()).casefold() for e in manifest['experiments']}
-    requested = {str(Path(p).resolve()).casefold() for p in configured.get('datasets', [])}
-    return {'mechanisms': actual, 'xml_count': len(loaded),
-            'missing_xml': sorted(requested-loaded),
-            'missing_mechanisms': sorted(set(selected)-set(actual)),
-            'same_scope': set(actual) == set(selected) and loaded == requested}
+    from os.path import normcase
+    from .models import file_hash
+
+    actual = {c['mechanism']['id'] for c in manifest['cases']}
+    loaded = {normcase(str(Path(e['path']).resolve())): e for e in manifest['experiments']}
+    known = configured is not None and selected is not None
+    missing_xml, extra_xml = [], []
+    if known:
+        paths = (str(Path(value).resolve()) for value in configured.get('datasets', ()))
+        requested = {normcase(path): path for path in paths}
+        extra = {key: value for key, value in loaded.items() if key not in requested}
+        by_experiment_id = {item.get('id'): key for key, item in extra.items() if item.get('id')}
+        for key, path in requested.items():
+            if key in loaded:
+                continue
+            # Materialization gives the archived and current copies different
+            # roots. The reader's experiment ID includes both bytes and stem.
+            try:
+                identity = f'{file_hash(path)[:16]}-{Path(path).stem}' if by_experiment_id else None
+            except OSError:
+                identity = None
+            if identity in by_experiment_id:
+                extra.pop(by_experiment_id.pop(identity))
+            else:
+                missing_xml.append(path)
+        extra_xml = [str(Path(item['path']).resolve()) for item in extra.values()]
+    selected = set(selected) if known else actual
+    return {'mechanisms': sorted(actual), 'xml_count': len(loaded),
+            'missing_xml': sorted(missing_xml), 'extra_xml': sorted(extra_xml),
+            'missing_mechanisms': sorted(selected - actual), 'extra_mechanisms': sorted(actual - selected),
+            'same_scope': known and actual == selected and not missing_xml and not extra_xml}
 
 
 def score_chart_rows(evaluation):
@@ -30,8 +54,9 @@ def score_chart_rows(evaluation):
 def case_status_rows(manifest):
     completed = {r['case_id']: r['status'] for r in manifest.get('results', [])}
     counts = Counter((c['mechanism']['id'], completed.get(c['id'], 'pending')) for c in manifest['cases'])
-    labels = {'success': '数值验证通过', 'invalid_input': '输入不完整',
-              'solver_failed': '求解失败', 'unverified': '未通过验证',
-              'cancelled': '已取消', 'no_ignition': '未点火', 'unsupported': '不支持', 'pending': '待完成'}
+    labels = {'success': '计算成功', 'invalid_input': '输入不完整',
+              'solver_failed': '求解失败', 'unverified': '结果需检查',
+              'cancelled': '已取消', 'skipped': '已跳过', 'no_ignition': '未点火',
+              'unsupported': '不支持', 'pending': '待完成'}
     return [{'机理': mechanism, '状态': labels.get(status, status), '工况数': n}
             for (mechanism, status), n in sorted(counts.items())]

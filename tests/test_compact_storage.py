@@ -65,7 +65,7 @@ def test_diagnostic_reconstructs_then_discards_full_trajectory(tmp_path):
         path=history(Path(d)/'rebuilt.h5');paths.append(path)
         return replace(result,history_path=str(path))
     with patch('pyteck.respecth.runner.project_root',return_value=tmp_path),patch.object(module,'simulate_case',side_effect=simulate):
-        with module.full_trajectory(case,result) as rebuilt:
+        with module.full_trajectory(case, result, confirmation=module.preview_reconstruction(case, result)["confirmation"]) as rebuilt:
             assert not is_compact(rebuilt.history_path)
             assert Path(rebuilt.history_path).exists()
         assert not paths[0].exists()
@@ -79,7 +79,8 @@ def test_reconstruction_mismatch_does_not_modify_original(tmp_path):
     compact_history(result.history_path);before=Path(result.history_path).read_bytes()
     with patch('pyteck.respecth.runner.project_root',return_value=tmp_path),patch.object(module,'simulate_case',return_value=replace(result,predictions={'A':.8})):
         with pytest.raises(ValueError,match='disagrees'):
-            with module.full_trajectory(SimpleNamespace(config={}),result): pass
+            case = SimpleNamespace(config={})
+            with module.full_trajectory(case, result, confirmation=module.preview_reconstruction(case, result)["confirmation"]): pass
     assert Path(result.history_path).read_bytes()==before
     assert not list((tmp_path/'.cache/analysis-trajectories').iterdir())
 
@@ -96,5 +97,5 @@ def test_rop_uses_rebuilt_full_domain_not_two_point_trapezoid(tmp_path):
         assert row==100
         return {'aggregation':'domain_integral'}
     with patch('pyteck.respecth.runner.project_root',return_value=tmp_path),patch.object(module,'simulate_case',side_effect=simulate),patch.object(module.analysis,'compute_rop',side_effect=compute):
-        assert module.compute_rop(case,result,'A',1)['aggregation']=='domain_integral'
+        assert module.compute_rop(case,result,'A',1, reconstruction_confirmation=module.preview_reconstruction(case, result)['confirmation'])['aggregation']=='domain_integral'
     assert not list((tmp_path/'.cache/analysis-trajectories').iterdir())

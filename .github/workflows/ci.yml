@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14"]
         include:
           - os: macos-latest
             python-version: "3.14"
@@ -35,8 +35,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e . --group test
 
-      - name: Run tests
-        run: pytest --cov=src/pyteck --cov-report=xml
+      - name: Run public offline tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: >-
+          python -B -m pytest -p no:cacheprovider -q --tb=short --disable-warnings -rs
+          --basetemp ".t-${{ github.run_id }}-${{ github.run_attempt }}"
+          -m "not live_api and not chemkin_integration and not local_library"
+          --cov=src/pyteck --cov-report=xml
 
       - name: Upload coverage
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from pyteck.respecth.run_ownership import run_owner, restore_run_state, cancel_run
 
 
-def test_refresh_reconnects_and_can_cancel_without_session_event(tmp_path):
+def test_refresh_reconnects_and_rejects_unbound_cancel(tmp_path):
     stop=threading.Event()
     worker=threading.Thread(target=lambda:stop.wait(20),daemon=True)
     worker.start()
@@ -17,8 +17,8 @@ def test_refresh_reconnects_and_can_cancel_without_session_event(tmp_path):
         assert restore_run_state(fresh,tmp_path)
         assert fresh['worker'] is worker
         assert 'cancellation' not in fresh
-        assert cancel_run(tmp_path)
-        assert (tmp_path/'CANCEL').exists()
+        assert not cancel_run(tmp_path)
+        assert not (tmp_path/'CANCEL').exists()
         assert lock.read_bytes()==original
     finally:
         stop.set();worker.join(2)
@@ -48,7 +48,7 @@ def test_refreshed_gui_disables_start_and_enables_cancel(tmp_path):
     assert app.button[0].disabled and not app.button[1].disabled
     app.button[1].click().run()
     assert not app.exception
-    assert (tmp_path/'CANCEL').exists()
+    assert not (tmp_path/'CANCEL').exists()
 
 
 def ownership_controls(output):

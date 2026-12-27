@@ -1,0 +1,318 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="13" skipped="20" tests="325" time="137.553" timestamp="2026-11-02T18:27:46.898944+08:00" hostname="ietccwd"><testcase classname="tests.test_analysis_auto_loading" name="test_real_cache_automatically_restores_after_mode_switch" time="0.003"><skipped type="pytest.skip" message="No matching real sensitivity/ROP pair available">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_analysis_auto_loading.py:47: No matching real sensitivity/ROP pair available</skipped></testcase><testcase classname="tests.test_analysis_batch" name="test_batch_reuses_completed_reports_without_solver" time="0.016"><failure message="KeyError: 'case'">tmp_path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_batch_reuses_completed_re0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x000001A232C34B00&gt;
+
+    def test_batch_reuses_completed_reports_without_solver(tmp_path,monkeypatch):
+        path,jobs=prepare(tmp_path)
+        monkeypatch.setattr(batch,'project_root',lambda:tmp_path)
+        monkeypatch.setattr(batch.subprocess,'Popen',lambda *a,**k: (_ for _ in ()).throw(AssertionError('recalculated cached job')))
+        original=[(Path(j['job']).parent/'report.json').read_bytes() for j in jobs]
+&gt;       report=batch.run_batch(path)
+               ^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_analysis_batch.py:24: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_batch_reuses_completed_re0/results/analysis-batches/batch/jobs.json')
+
+    def run_batch(path):
+        path=Path(path).resolve(); directory=path.parent
+        if not directory.is_relative_to(project_root()/'results/analysis-batches'):
+            raise ValueError('Analysis batches must stay in project results/analysis-batches')
+        jobs=json.loads(path.read_text(encoding='utf-8'))['jobs']
+        from .analysis_support import require_analysis_backend
+        for item in jobs:
+&gt;           require_analysis_backend(json.loads(Path(item['job']).read_text(encoding='utf-8'))['case'])
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'case'
+
+src\pyteck\respecth\analysis_batch_job.py:20: KeyError</failure></testcase><testcase classname="tests.test_analysis_batch" name="test_cancel_stops_pending_queue_preserving_completed_results" time="0.014"><failure message="KeyError: 'case'">tmp_path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_cancel_stops_pending_queu0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x000001A234153A80&gt;
+
+    def test_cancel_stops_pending_queue_preserving_completed_results(tmp_path,monkeypatch):
+        path,jobs=prepare(tmp_path)
+        monkeypatch.setattr(batch,'project_root',lambda:tmp_path)
+        (path.parent/'CANCEL').touch()
+&gt;       report=batch.run_batch(path)
+               ^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_analysis_batch.py:35: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_cancel_stops_pending_queu0/results/analysis-batches/batch/jobs.json')
+
+    def run_batch(path):
+        path=Path(path).resolve(); directory=path.parent
+        if not directory.is_relative_to(project_root()/'results/analysis-batches'):
+            raise ValueError('Analysis batches must stay in project results/analysis-batches')
+        jobs=json.loads(path.read_text(encoding='utf-8'))['jobs']
+        from .analysis_support import require_analysis_backend
+        for item in jobs:
+&gt;           require_analysis_backend(json.loads(Path(item['job']).read_text(encoding='utf-8'))['case'])
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'case'
+
+src\pyteck\respecth\analysis_batch_job.py:20: KeyError</failure></testcase><testcase classname="tests.test_analysis_batch" name="test_cancel_is_forwarded_to_active_child_and_stops_next_job" time="0.014"><failure message="KeyError: 'case'">tmp_path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_cancel_is_forwarded_to_ac0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x000001A2341FC950&gt;
+
+    def test_cancel_is_forwarded_to_active_child_and_stops_next_job(tmp_path,monkeypatch):
+        path,jobs=prepare(tmp_path)
+        first=Path(jobs[0]['job']).parent
+        (first/'report.json').unlink()
+        monkeypatch.setattr(batch,'project_root',lambda:tmp_path)
+        monkeypatch.setattr(batch.time,'sleep',lambda _:None)
+        class Child:
+            def __init__(self):self.calls=0
+            def poll(self):
+                self.calls+=1
+                if self.calls==1:return None
+                (first/'report.json').write_text(json.dumps({'status':'cancelled'}))
+                return 0
+        def spawn(*args,**kwargs):
+            (path.parent/'CANCEL').touch()
+            return Child()
+        monkeypatch.setattr(batch.subprocess,'Popen',spawn)
+&gt;       result=batch.run_batch(path)
+               ^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_analysis_batch.py:57: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_cancel_is_forwarded_to_ac0/results/analysis-batches/batch/jobs.json')
+
+    def run_batch(path):
+        path=Path(path).resolve(); directory=path.parent
+        if not directory.is_relative_to(project_root()/'results/analysis-batches'):
+            raise ValueError('Analysis batches must stay in project results/analysis-batches')
+        jobs=json.loads(path.read_text(encoding='utf-8'))['jobs']
+        from .analysis_support import require_analysis_backend
+        for item in jobs:
+&gt;           require_analysis_backend(json.loads(Path(item['job']).read_text(encoding='utf-8'))['case'])
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'case'
+
+src\pyteck\respecth\analysis_batch_job.py:20: KeyError</failure></testcase><testcase classname="tests.test_analysis_cache" name="test_reuse_ignores_plot_limit_and_equivalent_history_location" time="0.013" /><testcase classname="tests.test_analysis_cache" name="test_numeric_settings_chemistry_and_history_changes_block_reuse" time="0.020" /><testcase classname="tests.test_analysis_cache" name="test_legacy_result_requires_explicit_review_certificate" time="0.025" /><testcase classname="tests.test_analysis_cache" name="test_component_reuse_separates_sensitivity_from_rop_settings" time="0.023" /><testcase classname="tests.test_analysis_cache" name="test_missing_species_matrix_does_not_count_as_completed_cache" time="0.013" /><testcase classname="tests.test_analysis_cache" name="test_pfr_full_matrix_reuses_other_species_but_jsr_target_stays_strict" time="0.023" /><testcase classname="tests.test_analysis_comparison" name="test_same_mechanism_grouped_bars_preserve_signs_and_missing" time="0.175" /><testcase classname="tests.test_analysis_comparison" name="test_different_mechanisms_separate_and_same_identity_equation_conflict" time="0.085" /><testcase classname="tests.test_analysis_comparison" name="test_near_zero_uses_absolute_derivatives_for_entire_panel" time="0.046" /><testcase classname="tests.test_analysis_comparison" name="test_rop_aggregation_species_and_units_stay_separate" time="0.074" /><testcase classname="tests.test_analysis_comparison" name="test_combined_view_multiselect_stays_on_existing_page_without_solves" time="4.690" /><testcase classname="tests.test_analysis_layout" name="test_running_controls_share_start_panel_and_cancel" time="3.085" /><testcase classname="tests.test_analysis_layout" name="test_running_job_remains_cancellable_without_loaded_batch" time="1.927" /><testcase classname="tests.test_analysis_layout" name="test_multiple_values_and_mechanisms_select_all_matching_cases" time="1.621" /><testcase classname="tests.test_analysis_layout" name="test_entry_context_keeps_distinct_duplicate_points_and_rejects_stale_source" time="0.001" /><testcase classname="tests.test_analysis_plotting" name="test_signed_ranking_and_near_zero_absolute_derivatives" time="0.088" /><testcase classname="tests.test_analysis_plotting" name="test_saved_all_species_plot_appears_without_export_and_switches" time="2.480" /><testcase classname="tests.test_analysis_summary_identity" name="test_summary_keeps_mechanism_and_case_identity_with_display_units" time="0.001" /><testcase classname="tests.test_atomic_io" name="test_atomic_publication_retries_sharing_violation" time="0.013" /><testcase classname="tests.test_backend_identity" name="test_default_and_explicit_cantera_identity" time="0.001" /><testcase classname="tests.test_backend_identity" name="test_chemkin_machine_controls_excluded_versions_retained" time="0.038" /><testcase classname="tests.test_cache_maintenance" name="test_auto_only_obsolete_and_manual_reusable" time="0.076" /><testcase classname="tests.test_cache_maintenance" name="test_busy_blocks_all_and_changed_files_not_deleted" time="0.059" /><testcase classname="tests.test_cache_maintenance" name="test_actual_live_owner_prevents_cleanup" time="0.225" /><testcase classname="tests.test_cache_maintenance" name="test_release_only_views_and_keep_task_controls" time="0.099" /><testcase classname="tests.test_cache_maintenance" name="test_gui_reports_success_and_releases_views" time="1.880" /><testcase classname="tests.test_cache_maintenance" name="test_gui_deletes_idle_current_session_and_resets_confirmation" time="1.910" /><testcase classname="tests.test_cache_review" name="test_history_identity_and_commit_are_required" time="0.010" /><testcase classname="tests.test_cache_review" name="test_load_recovers_dead_owner_without_solver" time="0.015" /><testcase classname="tests.test_cache_review" name="test_load_refuses_live_owner" time="0.007" /><testcase classname="tests.test_cache_review" name="test_precheck_does_not_overwrite_saved_input" time="0.006" /><testcase classname="tests.test_case_analysis" name="test_analytic_pfr_observable_sensitivity_and_clone_multiplier" time="0.109" /><testcase classname="tests.test_case_analysis" name="test_rop_species_index_zero_and_gross_cantera_balance" time="0.009" /><testcase classname="tests.test_case_analysis" name="test_rop_original_state_profile_and_invalid_history" time="0.364" /><testcase classname="tests.test_case_analysis" name="test_zero_target_and_step_instability" time="0.001" /><testcase classname="tests.test_case_analysis" name="test_cancel_preserves_cached_history" time="0.059" /><testcase classname="tests.test_case_analysis" name="test_native_jsr_steady_sensitivity" time="0.228" /><testcase classname="tests.test_case_analysis" name="test_native_concentration_chain_rule" time="0.121" /><testcase classname="tests.test_case_analysis" name="test_actual_temperature_sensitivity_against_independent_difference" time="0.001"><skipped type="pytest.skip" message="Actual validation artifacts unavailable">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_case_analysis.py:127: Actual validation artifacts unavailable</skipped></testcase><testcase classname="tests.test_case_analysis" name="test_diagnostic_table_uses_the_displayed_units" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_defaults_and_normalized_cantera" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options0]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options1]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options2]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options3]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options4]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options5]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options6]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options7]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options8]" time="0.002" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_options[options9]" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_dataset_cannot_override_backend" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_local_environment_and_relative_installation" time="0.007" /><testcase classname="tests.test_chemkin_environment" name="test_execution_controls_do_not_enter_identity" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_missing_package_is_reported_without_import" time="0.001" /><testcase classname="tests.test_chemkin_environment" name="test_cancel_before_native_start" time="0.006" /><testcase classname="tests.test_chemkin_environment" name="test_native_timeout_and_systemexit_are_contained" time="0.256" /><testcase classname="tests.test_chemkin_environment" name="test_invalid_native_response_is_not_success" time="0.123" /><testcase classname="tests.test_chemkin_native" name="test_cgs_state_conversion_and_reversed_species" time="0.001"><failure message="TypeError: can't multiply sequence by non-int of type 'numpy.float64'">def test_cgs_state_conversion_and_reversed_species():
+        x = np.array([.25, .75])
+        native = SimpleNamespace(x=x, y=np.array([.1, .9]), temperature=300.,
+                                 pressure=1013250., volume=1.,
+                                 concentration=x*101325./(8.31446261815324*300.)/1e6)
+        state = mixture_si(native, species_order(["B", "A"], ["A", "B"]))
+        assert state["pressure"] == 101325.
+        assert state["volume"] == 1e-6
+        np.testing.assert_allclose(state["mole_fractions"], [.75, .25])
+&gt;       np.testing.assert_allclose(state["concentrations"], [.75, .25]*np.float64(101325./(8.31446261815324*300.)))
+                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: can't multiply sequence by non-int of type 'numpy.float64'
+
+tests\test_chemkin_native.py:24: TypeError</failure></testcase><testcase classname="tests.test_chemkin_native" name="test_concentration_unit_mistake_is_rejected" time="0.001" /><testcase classname="tests.test_chemkin_native" name="test_species_mapping_requires_bijection[names0]" time="0.001" /><testcase classname="tests.test_chemkin_native" name="test_species_mapping_requires_bijection[names1]" time="0.001" /><testcase classname="tests.test_chemkin_native" name="test_species_mapping_requires_bijection[names2]" time="0.001" /><testcase classname="tests.test_chemkin_native" name="test_interpolation_never_extrapolates_and_keeps_duplicate_targets" time="0.001" /><testcase classname="tests.test_chemkin_native" name="test_jsr_three_windows_and_truncation" time="0.002" /><testcase classname="tests.test_chemkin_native" name="test_jsr_residence_time_species_rhs_is_scale_invariant" time="0.001" /><testcase classname="tests.test_chemkin_native" name="test_validation_uses_relative_and_absolute_acceptance" time="0.001" /><testcase classname="tests.test_chemkin_native" name="test_adapter_class_names_exist_in_installed_official_sources" time="0.079" /><testcase classname="tests.test_chemkin_ui" name="test_controls_update_yaml_invalidate_precheck_and_sync_import" time="1.780" /><testcase classname="tests.test_chemkin_ui" name="test_controls_lock_during_run_and_doctor_only_on_click" time="1.748" /><testcase classname="tests.test_chemkin_ui" name="test_invalidate_does_not_change_running_result_or_input" time="0.001" /><testcase classname="tests.test_chemkin_ui" name="test_analysis_rejects_chemkin_before_history_or_native_access" time="0.001" /><testcase classname="tests.test_chemkin_ui" name="test_saved_project_materializes_native_inputs_and_rewrites" time="0.047" /><testcase classname="tests.test_cleanup_project" name="test_cleanup_removes_only_reviewed_debris" time="0.161" /><testcase classname="tests.test_cleanup_project" name="test_cleanup_blocks_busy_tasks" time="0.034" /><testcase classname="tests.test_cleanup_project" name="test_dead_code_cleanup_signature_alias_is_exact" time="0.021" /><testcase classname="tests.test_cleanup_project" name="test_package_sources_compile_and_retired_functions_are_absent" time="0.259" /><testcase classname="tests.test_clear26092002" name="test_source_and_nasa_blocks_preserved" time="0.001"><failure message="FileNotFoundError: [Errno 2] No such file or directory: 'D:\\BaiduSyncdisk\\Works\\CH3NH2\\机理优化\\pyteck-respecth\\results\\clear-26092002\\inputs\\audit.json'">def test_source_and_nasa_blocks_preserved():
+&gt;       audit=json.loads((BASE/'inputs/audit.json').read_text(encoding='utf8'))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_clear26092002.py:12: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Python313\Lib\pathlib\_local.py:546: in read_text
+    return PathBase.read_text(self, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Python313\Lib\pathlib\_abc.py:632: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/results/clear-26092002/inputs/audit.json')
+mode = 'r', buffering = -1, encoding = 'utf8', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+&gt;       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: 'D:\\BaiduSyncdisk\\Works\\CH3NH2\\机理优化\\pyteck-respecth\\results\\clear-26092002\\inputs\\audit.json'
+
+C:\Python313\Lib\pathlib\_local.py:537: FileNotFoundError</failure></testcase><testcase classname="tests.test_clear26092002" name="test_resolved_mechanism_retains_all_rates" time="0.005"><failure message="FileNotFoundError: [Errno 2] No such file or directory: 'D:\\BaiduSyncdisk\\Works\\CH3NH2\\机理优化\\pyteck-respecth\\results\\clear-26092002\\prepared\\26092002_converted.yaml'">tmp_path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_resolved_mechanism_retain0')
+
+    def test_resolved_mechanism_retains_all_rates(tmp_path):
+        source=BASE/'prepared/26092002_converted.yaml'
+&gt;       original=ct.Solution(yaml=source.read_text(encoding='utf8'))
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_clear26092002.py:26: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Python313\Lib\pathlib\_local.py:546: in read_text
+    return PathBase.read_text(self, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Python313\Lib\pathlib\_abc.py:632: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/results/clear-26092002/prepared/26092002_converted.yaml')
+mode = 'r', buffering = -1, encoding = 'utf8', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+&gt;       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: 'D:\\BaiduSyncdisk\\Works\\CH3NH2\\机理优化\\pyteck-respecth\\results\\clear-26092002\\prepared\\26092002_converted.yaml'
+
+C:\Python313\Lib\pathlib\_local.py:537: FileNotFoundError</failure></testcase><testcase classname="tests.test_clear26092002" name="test_transport_shortfall_explicit" time="0.001"><failure message="FileNotFoundError: [Errno 2] No such file or directory: 'D:\\BaiduSyncdisk\\Works\\CH3NH2\\机理优化\\pyteck-respecth\\results\\clear-26092002\\inputs\\audit.json'">def test_transport_shortfall_explicit():
+&gt;       audit=json.loads((BASE/'inputs/audit.json').read_text(encoding='utf8'))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_clear26092002.py:38: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Python313\Lib\pathlib\_local.py:546: in read_text
+    return PathBase.read_text(self, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Python313\Lib\pathlib\_abc.py:632: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/results/clear-26092002/inputs/audit.json')
+mode = 'r', buffering = -1, encoding = 'utf8', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+&gt;       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: 'D:\\BaiduSyncdisk\\Works\\CH3NH2\\机理优化\\pyteck-respecth\\results\\clear-26092002\\inputs\\audit.json'
+
+C:\Python313\Lib\pathlib\_local.py:537: FileNotFoundError</failure></testcase><testcase classname="tests.test_compact_storage" name="test_compact_preserves_observables_validation_and_continuation" time="0.036" /><testcase classname="tests.test_compact_storage" name="test_compact_copy_keeps_original_and_refuses_unknown_layout" time="0.029" /><testcase classname="tests.test_compact_storage" name="test_worker_compacts_after_success_without_changing_solver" time="0.129" /><testcase classname="tests.test_compact_storage" name="test_diagnostic_reconstructs_then_discards_full_trajectory" time="0.027" /><testcase classname="tests.test_compact_storage" name="test_reconstruction_mismatch_does_not_modify_original" time="0.023" /><testcase classname="tests.test_compact_storage" name="test_rop_uses_rebuilt_full_domain_not_two_point_trapezoid" time="0.032" /><testcase classname="tests.test_condition_annotation" name="test_actual_conditions_keep_source_values_and_trace_assumption" time="0.007" /><testcase classname="tests.test_condition_annotation" name="test_formula_is_not_displayed_when_actual_tau_does_not_match" time="0.006" /><testcase classname="tests.test_condition_annotation" name="test_pointwise_feed_is_reported_as_variable" time="0.006" /><testcase classname="tests.test_detect_peaks.TestDetectPeaks" name="test_random_peaks" time="0.003" /><testcase classname="tests.test_detect_peaks.TestDetectPeaks" name="test_min_peak_distance" time="0.001" /><testcase classname="tests.test_detect_peaks.TestDetectPeaks" name="test_sin_peaks_min_distance" time="0.001" /><testcase classname="tests.test_detect_peaks.TestDetectPeaks" name="test_valley_detect" time="0.001" /><testcase classname="tests.test_detect_peaks.TestDetectPeaks" name="test_edge_detection" time="0.001" /><testcase classname="tests.test_detect_peaks.TestDetectPeaks" name="test_peak_threshold" time="0.001" /><testcase classname="tests.test_eval_model.TestReadDatasetList" name="test_skips_blank_lines" time="0.006" /><testcase classname="tests.test_eval_model.TestReadDatasetList" name="test_strips_surrounding_whitespace" time="0.006" /><testcase classname="tests.test_eval_model.TestSelectVariantSuffix" name="test_single_bath_gas_present" time="0.001" /><testcase classname="tests.test_eval_model.TestSelectVariantSuffix" name="test_multiple_bath_gases_use_predominant" time="0.001" /><testcase classname="tests.test_eval_model.TestSelectVariantSuffix" name="test_no_designated_bath_gas_falls_back" time="0.001" /><testcase classname="tests.test_eval_model.TestSelectVariantSuffix" name="test_pressure_selects_closest" time="0.001" /><testcase classname="tests.test_eval_model.TestSelectVariantSuffix" name="test_bath_gas_and_pressure_combined" time="0.001" /><testcase classname="tests.test_eval_model.TestSelectVariantSuffix" name="test_empty_variant_is_no_suffix" time="0.001" /><testcase classname="tests.test_eval_model.TestModelKeyValidation" name="test_missing_model_key_raises_clear_error" time="0.008" /><testcase classname="tests.test_eval_model.TestCalculateErrorFunction" name="test_all_ignite_matches_direct_computation" time="0.001" /><testcase classname="tests.test_eval_model.TestCalculateErrorFunction" name="test_zero_simulated_delay_is_excluded" time="0.001" /><testcase classname="tests.test_eval_model.TestCalculateErrorFunction" name="test_nan_simulated_delay_is_also_excluded" time="0.001" /><testcase classname="tests.test_eval_model.TestCalculateErrorFunction" name="test_no_cases_ignite_is_nan_not_inf" time="0.001" /><testcase classname="tests.test_eval_model.TestNoIgnitionEvaluation" name="test_finite_error_with_non_igniting_case" time="0.032" /><testcase classname="tests.test_eval_model.TestEstimateStandardDeviation" name="test_single_point" time="0.001" /><testcase classname="tests.test_eval_model.TestEstimateStandardDeviation" name="test_two_points" time="0.001" /><testcase classname="tests.test_eval_model.TestEstimateStandardDeviation" name="test_three_points" time="0.001" /><testcase classname="tests.test_eval_model.TestEstimateStandardDeviation" name="test_normal_dist_noise" time="1.118" /><testcase classname="tests.test_eval_model.TestEstimateStandardDeviation" name="test_repeated_points" time="0.002" /><testcase classname="tests.test_eval_model.TestGetChangingVariable" name="test_single_point" time="0.002" /><testcase classname="tests.test_eval_model.TestGetChangingVariable" name="test_temperature_changing" time="0.005" /><testcase classname="tests.test_eval_model.TestGetChangingVariable" name="test_pressure_changing" time="0.006" /><testcase classname="tests.test_eval_model.TestGetChangingVariable" name="test_both_changing" time="0.004" /><testcase classname="tests.test_eval_model.TestEvalModel" name="test" time="5.014" /><testcase classname="tests.test_experiment_discovery" name="test_arbitrary_names_nested_and_direct_xml" time="0.016" /><testcase classname="tests.test_experiment_discovery" name="test_generated_archive_draft_and_project_files_excluded" time="0.032" /><testcase classname="tests.test_experiment_discovery" name="test_missing_or_file_path_is_reported" time="0.010" /><testcase classname="tests.test_experiment_discovery" name="test_gui_lists_named_folders_and_shows_count" time="2.017"><failure message="KeyError: 'input_datasets'">tmp_path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_gui_lists_named_folders_a0')
+
+    def test_gui_lists_named_folders_and_shows_count(tmp_path):
+        from streamlit.testing.v1 import AppTest
+        library = tmp_path / 'literature_data'
+        one = put(library, 'Li_2015/mix1.xml')
+        two = put(library, 'pw/set/data.xml')
+        put(library, '.respecth/archive/old.xml')
+        app = AppTest.from_function(data_page, args=(str(tmp_path / 'workspace'), str(library)),
+                                    default_timeout=60).run()
+        assert not app.exception
+&gt;       widget = app.multiselect(key='input_datasets')
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_experiment_discovery.py:64: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WidgetList(_list=[Multiselect(key='dataset_visible_selection', label='本次实验 XML', options=['Li_2015\\mix1.xml', 'pw\\set\\data.xml']), Multiselect(key='input_run_ids', label='本次使用机理')])
+key = 'input_datasets'
+
+    def __call__(self, key: str) -&gt; El_co:
+        """Return the first element in this collection with the given user key.
+    
+        The same key can appear on different element types, so this returns the
+        first match in this collection. Use ``get_by_key`` when an ambiguous
+        key should raise.
+        """
+        for e in self._list:
+            if getattr(e, "key", None) == key:
+                return e
+&gt;       raise KeyError(key)
+E       KeyError: 'input_datasets'
+
+.venv313\Lib\site-packages\streamlit\testing\v1\element_tree.py:379: KeyError</failure></testcase><testcase classname="tests.test_figure_progress" name="test_actual_datasets_report_stages_and_build_comparison_once" time="2.726" /><testcase classname="tests.test_figure_progress" name="test_macro_progress_counts_figures_not_files_or_datasets" time="1.686" /><testcase classname="tests.test_figure_progress" name="test_export_failure_never_reports_completed" time="0.160" /><testcase classname="tests.test_grid_controls" name="test_total_preserves_irregular_originals" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_steps_preserve_originals_and_endpoints" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_bad_steps_rejected[0]" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_bad_steps_rejected[-1]" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_bad_steps_rejected[nan]" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_bad_steps_rejected[inf]" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_bad_steps_rejected[1e-09]" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_bad_steps_rejected[None]" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_bad_steps_rejected[True]" time="0.001" /><testcase classname="tests.test_grid_controls" name="test_gui_applies_count_and_step" time="2.285" /><testcase classname="tests.test_grid_controls" name="test_gui_independent_mechanism_grid" time="2.215" /><testcase classname="tests.test_grid_controls" name="test_default_and_disabled_only_build_experiment_cases" time="0.731" /><testcase classname="tests.test_grid_controls" name="test_gui_defaults_to_no_grid_and_can_disable_existing_grid" time="2.002"><failure message="KeyError: 'grid_count_input'">def test_gui_defaults_to_no_grid_and_can_disable_existing_grid():
+        from streamlit.testing.v1 import AppTest
+        from pyteck.respecth.yaml_io import load_yaml
+        app = AppTest.from_string('''
+    import streamlit as st
+    from pathlib import Path
+    from pyteck.respecth.grid_controls import render_grid_controls
+    from pyteck.respecth.yaml_io import load_yaml
+    st.session_state.setdefault('config_text', 'datasets: []')
+    render_grid_controls(load_yaml(st.session_state['config_text']), Path('.'))
+    ''', default_timeout=60).run()
+        assert not app.exception
+        assert app.checkbox(key='grid_enabled_input').value is False
+&gt;       assert app.number_input(key='grid_count_input').disabled
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_grid_controls.py:102: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WidgetList(), key = 'grid_count_input'
+
+    def __call__(self, key: str) -&gt; El_co:
+        """Return the first element in this collection with the given user key.
+    
+        The same key can appear on different element types, so this returns the
+        first match in this collection. Use ``get_by_key`` when an ambiguous
+        key should raise.
+        """
+        for e in self._list:
+            if getattr(e, "key", None) == key:
+                return e
+&gt;       raise KeyError(key)
+E       KeyError: 'grid_count_input'
+
+.venv313\Lib\site-packages\streamlit\testing\v1\element_tree.py:379: KeyError</failure></testcase><testcase classname="tests.test_gui_navigation" name="test_five_workspaces_without_results" time="3.385" /><testcase classname="tests.test_gui_navigation" name="test_updating_inputs_preserves_config_and_enters_configuration" time="2.554" /><testcase classname="tests.test_interrupted_run" name="test_interruption_retains_committed_cases" time="0.016" /><testcase classname="tests.test_launch_reload" name="test_source_revision_detects_code_but_ignores_runtime" time="0.022" /><testcase classname="tests.test_launch_reload" name="test_existing_service_reloads_after_source_change" time="0.024" /><testcase classname="tests.test_launch_reload" name="test_legacy_service_detects_updated_source" time="0.012" /><testcase classname="tests.test_launch_reload" name="test_restart_checks_selected_external_workspace" time="0.013" /><testcase classname="tests.test_launch_reload" name="test_stale_busy_service_is_reused_without_shutdown" time="0.013" /><testcase classname="tests.test_live_snapshot" name="test_active_snapshot_and_refresh_preserve_owner_and_old_view" time="0.271" /><testcase classname="tests.test_live_snapshot" name="test_incomplete_history_cannot_be_used_as_success" time="0.227" /><testcase classname="tests.test_live_snapshot" name="test_normal_load_automatically_reads_active_batch[True]" time="1.660" /><testcase classname="tests.test_live_snapshot" name="test_normal_load_automatically_reads_active_batch[False]" time="1.351" /><testcase classname="tests.test_live_snapshot" name="test_snapshot_load_after_directory_widget" time="2.300" /><testcase classname="tests.test_live_snapshot" name="test_same_loader_reads_full_batch_after_completion" time="1.992" /><testcase classname="tests.test_mechanism_intake" name="test_real_chemkin_conversion_and_source_preservation" time="12.201" /><testcase classname="tests.test_mechanism_intake" name="test_bad_chemkin_fails_with_audit_and_log" time="0.027" /><testcase classname="tests.test_mechanism_intake" name="test_default_permissive_accepts_redundant_thermo_and_records_log" time="0.241" /><testcase classname="tests.test_mechanism_intake" name="test_conversion_rejects_non_boolean_permissive" time="0.011" /><testcase classname="tests.test_mechanism_intake" name="test_clean_mechanism_identity_independent_of_conversion_policy" time="0.250" /><testcase classname="tests.test_memory_controls" name="test_streaming_hash_matches_sha_and_never_read_bytes" time="0.013" /><testcase classname="tests.test_memory_controls" name="test_guard_reserves_physical_and_commit_headroom" time="0.001" /><testcase classname="tests.test_memory_controls" name="test_large_worker_recycles_without_cancelling_healthy_system" time="0.001" /><testcase classname="tests.test_memory_controls" name="test_soft_threshold_drains_pool_and_completes_remaining_cases" time="0.703" /><testcase classname="tests.test_memory_controls" name="test_supervisor_stops_only_owned_native_worker" time="0.037" /><testcase classname="tests.test_memory_controls" name="test_live_ui_explains_soft_recycling_without_cancellation" time="1.954" /><testcase classname="tests.test_memory_controls" name="test_preview_is_small_export_unchanged_and_archive_lazy" time="0.240" /><testcase classname="tests.test_memory_controls" name="test_xml_classification_preserves_zero_instruments_and_mechanisms" time="0.001" /><testcase classname="tests.test_memory_storage" name="test_history_keeps_every_step_with_bounded_buffer" time="1.089" /><testcase classname="tests.test_memory_storage" name="test_unfinished_history_cleanup_is_scoped" time="0.011" /><testcase classname="tests.test_memory_storage" name="test_recovery_uses_committed_cache_and_does_not_fake_missing_results" time="0.023" /><testcase classname="tests.test_memory_storage" name="test_recovery_refuses_live_owner" time="0.006" /><testcase classname="tests.test_multispecies_sensitivity_tasks" name="test_default_all_and_one_job_independent_of_display_species[pfr]" time="2.197" /><testcase classname="tests.test_multispecies_sensitivity_tasks" name="test_default_all_and_one_job_independent_of_display_species[jsr]" time="2.315" /><testcase classname="tests.test_native_flame_analysis" name="test_native_flame_adjoint_against_independent_difference" time="4.816" /><testcase classname="tests.test_ncho_working" name="test_other_reactions_and_thermo_preserved" time="0.001"><skipped type="pytest.skip" message="Authorized local mechanism not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ncho_working.py:14: Authorized local mechanism not distributed</skipped></testcase><testcase classname="tests.test_ncho_working" name="test_raw_rate_sum_matches_working[0.1]" time="0.001"><skipped type="pytest.skip" message="Authorized local mechanism not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ncho_working.py:14: Authorized local mechanism not distributed</skipped></testcase><testcase classname="tests.test_ncho_working" name="test_raw_rate_sum_matches_working[1]" time="0.001"><skipped type="pytest.skip" message="Authorized local mechanism not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ncho_working.py:14: Authorized local mechanism not distributed</skipped></testcase><testcase classname="tests.test_ncho_working" name="test_raw_rate_sum_matches_working[1.3]" time="0.001"><skipped type="pytest.skip" message="Authorized local mechanism not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ncho_working.py:14: Authorized local mechanism not distributed</skipped></testcase><testcase classname="tests.test_ncho_working" name="test_raw_rate_sum_matches_working[1.12345]" time="0.001"><skipped type="pytest.skip" message="Authorized local mechanism not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ncho_working.py:14: Authorized local mechanism not distributed</skipped></testcase><testcase classname="tests.test_ncho_working" name="test_raw_rate_sum_matches_working[3.45678]" time="0.001"><skipped type="pytest.skip" message="Authorized local mechanism not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ncho_working.py:14: Authorized local mechanism not distributed</skipped></testcase><testcase classname="tests.test_ncho_working" name="test_raw_rate_sum_matches_working[10]" time="0.001"><skipped type="pytest.skip" message="Authorized local mechanism not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ncho_working.py:14: Authorized local mechanism not distributed</skipped></testcase><testcase classname="tests.test_plot_availability" name="test_selected_sets_have_blocked_clear_and_absent_ncho" time="0.001"><skipped type="pytest.skip" message="Actual saved data unavailable">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_plot_availability.py:14: Actual saved data unavailable</skipped></testcase><testcase classname="tests.test_plot_availability" name="test_actual_ignition_has_lines_for_both_mechanisms" time="0.000"><skipped type="pytest.skip" message="Actual saved data unavailable">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_plot_availability.py:24: Actual saved data unavailable</skipped></testcase><testcase classname="tests.test_plot_availability" name="test_experiment_only_export_states_missing_simulations" time="0.000"><skipped type="pytest.skip" message="Actual saved data unavailable">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_plot_availability.py:31: Actual saved data unavailable</skipped></testcase><testcase classname="tests.test_postprocessing_extensions" name="test_phi_matches_installed_cantera_element_definition" time="0.208" /><testcase classname="tests.test_postprocessing_extensions" name="test_actual_macro_subplots_and_conditions" time="1.627" /><testcase classname="tests.test_postprocessing_extensions" name="test_ignition_temperature_entry_does_not_require_species" time="1.863"><failure message="StopIteration">tmp_path = WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/pyteck-respecth/.cache/ux-full-suite-20261102/test_ignition_temperature_entr0')
+
+    def test_ignition_temperature_entry_does_not_require_species(tmp_path):
+        from streamlit.testing.v1 import AppTest
+        app=AppTest.from_function(ignition_picker_app,args=(str(tmp_path),),default_timeout=30).run()
+        assert not app.exception
+        assert not any(w.key=='analysis_species_multi' for w in app.multiselect)
+        assert app.number_input(key='analysis_time').value==pytest.approx(.001)
+&gt;       assert not next(b for b in app.button if b.label=='分析选中工况').disabled
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       StopIteration
+
+tests\test_postprocessing_extensions.py:66: StopIteration</failure></testcase><testcase classname="tests.test_preconditioner" name="test_preconditioned_matches_actual_dense[pfr]" time="0.005"><skipped type="pytest.skip" message="Actual run not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_preconditioner.py:11: Actual run not distributed</skipped></testcase><testcase classname="tests.test_preconditioner" name="test_preconditioned_matches_actual_dense[jsr]" time="0.004"><skipped type="pytest.skip" message="Actual run not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_preconditioner.py:11: Actual run not distributed</skipped></testcase><testcase classname="tests.test_preconditioner" name="test_preconditioned_matches_actual_dense[ignition]" time="0.004"><skipped type="pytest.skip" message="Actual run not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_preconditioner.py:11: Actual run not distributed</skipped></testcase><testcase classname="tests.test_project_storage" name="test_new_session_unsaved_and_component_paths_preserve_guard" time="0.025" /><testcase classname="tests.test_project_storage" name="test_save_copies_and_rewrites_all_dependencies" time="0.095" /><testcase classname="tests.test_project_storage" name="test_analysis_only_save_materializes_external_history_and_mechanism" time="0.075" /><testcase classname="tests.test_project_storage" name="test_clear_unsaved_session_keeps_self_contained_saved_analysis" time="0.098" /><testcase classname="tests.test_project_storage" name="test_cleanup_refuses_current_and_other_result_references" time="0.039" /><testcase classname="tests.test_project_storage" name="test_idle_current_session_is_detached_and_deleted_in_one_step" time="0.229" /><testcase classname="tests.test_project_storage" name="test_session_delete_preflight_failure_keeps_current_view" time="0.033" /><testcase classname="tests.test_project_storage" name="test_failure_leaves_no_half_project_or_source_changes" time="0.056" /><testcase classname="tests.test_project_storage" name="test_gui_explicit_save_and_no_implicit_project" time="1.930" /><testcase classname="tests.test_project_storage" name="test_gui_default_session_has_no_saved_results" time="2.000" /><testcase classname="tests.test_project_storage" name="test_figures_only_keeps_analysis_charts_without_numeric_results" time="0.058" /><testcase classname="tests.test_project_storage" name="test_gui_figures_only_project_previews_are_temporary" time="1.661" /><testcase classname="tests.test_project_storage" name="test_temporary_run_snapshot_stays_inside_session" time="0.033" /><testcase classname="tests.test_project_storage" name="test_save_preserves_existing_review_certificate_for_legacy_analysis" time="0.068" /><testcase classname="tests.test_respecth" name="test_real_library_value_preservation" time="0.010"><failure message="AssertionError: assert 40 == 37&#10; +  where 40 = len([WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/exp1/Marrodan_2024_Set1.xml'), WindowsPath('D:/BaiduSyncdisk/Works/CH...机理优化/exp1/Marrodan_2024_Set5.xml'), WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/exp1/Marrodan_2024_Set6.xml'), ...])">def test_real_library_value_preservation():
+        files = discover_experiments(ROOT.parent)
+&gt;       assert len(files) == 37
+E       AssertionError: assert 40 == 37
+E        +  where 40 = len([WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/exp1/Marrodan_2024_Set1.xml'), WindowsPath('D:/BaiduSyncdisk/Works/CH...机理优化/exp1/Marrodan_2024_Set5.xml'), WindowsPath('D:/BaiduSyncdisk/Works/CH3NH2/机理优化/exp1/Marrodan_2024_Set6.xml'), ...])
+
+tests\test_respecth.py:35: AssertionError</failure></testcase><testcase classname="tests.test_respecth" name="test_instruments_and_zero_values" time="0.005" /><testcase classname="tests.test_respecth" name="test_v23_examples_parse[x00003001.xml]" time="0.005" /><testcase classname="tests.test_respecth" name="test_v23_examples_parse[x10000008.xml]" time="0.004" /><testcase classname="tests.test_respecth" name="test_v23_examples_parse[x20000028.xml]" time="0.010" /><testcase classname="tests.test_respecth" name="test_units" time="0.001" /><testcase classname="tests.test_respecth" name="test_dense_rule_never_guesses" time="0.187" /><testcase classname="tests.test_respecth" name="test_pfr_independent_cantera" time="0.130" /><testcase classname="tests.test_respecth" name="test_nonreactive_inlet_conservation[pfr]" time="0.047" /><testcase classname="tests.test_respecth" name="test_nonreactive_inlet_conservation[jsr]" time="0.059" /><testcase classname="tests.test_respecth" name="test_jsr_independent_reference" time="0.290" /><testcase classname="tests.test_respecth" name="test_ignition_zero_target_and_no_proxy" time="0.020" /><testcase classname="tests.test_respecth" name="test_no_ignition_history_and_boundary" time="0.059" /><testcase classname="tests.test_respecth" name="test_upstream_score_and_failure_coverage" time="0.004" /><testcase classname="tests.test_respecth" name="test_zero_curve_needs_explicit_scale" time="0.002" /><testcase classname="tests.test_respecth" name="test_fingerprint_tracks_mechanism_and_solver" time="0.036" /><testcase classname="tests.test_respecth" name="test_prepared_identity_is_stable" time="0.034" /><testcase classname="tests.test_respecth" name="test_obsolete_normalization_does_not_change_actual_fractions" time="0.154" /><testcase classname="tests.test_respecth" name="test_conflict_and_unknown_unit_are_explicit" time="0.011" /><testcase classname="tests.test_respecth" name="test_missing_transport_blocks_flame" time="0.014" /><testcase classname="tests.test_respecth" name="test_cancel_before_start" time="0.005" /><testcase classname="tests.test_respecth" name="test_chemkin_roundtrip" time="0.127" /><testcase classname="tests.test_respecth" name="test_first_order_analytic_model[pfr]" time="0.045" /><testcase classname="tests.test_respecth" name="test_first_order_analytic_model[jsr]" time="0.065" /><testcase classname="tests.test_respecth" name="test_actual_species_index_zero" time="0.007" /><testcase classname="tests.test_respecth" name="test_no_species_survives_yaml_serialization" time="0.245" /><testcase classname="tests.test_respecth" name="test_ignition_independent_reference" time="0.425" /><testcase classname="tests.test_respecth" name="test_flame_independent_reference" time="2.090" /><testcase classname="tests.test_respecth" name="test_invalid_point_does_not_block_valid_point" time="0.022" /><testcase classname="tests.test_respecth" name="test_duplicate_measurements_share_solve" time="0.026" /><testcase classname="tests.test_respecth" name="test_species_no_is_not_a_config_boolean" time="0.001" /><testcase classname="tests.test_respecth" name="test_explicit_missing_condition_supplement" time="0.001" /><testcase classname="tests.test_respecth" name="test_nonfinite_missing_or_unverified_predictions_never_rank" time="0.003" /><testcase classname="tests.test_respecth" name="test_same_named_xml_does_not_collide" time="0.030" /><testcase classname="tests.test_respecth" name="test_redraw_removes_only_previous_exported_figures" time="2.187" /><testcase classname="tests.test_respecth" name="test_obsolete_measurement_confirmation_does_not_block_scoring" time="0.002" /><testcase classname="tests.test_respecth" name="test_audited_working_serialization_preserves_physical_model" time="0.004"><skipped type="pytest.skip" message="Local user mechanism unavailable">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_respecth.py:493: Local user mechanism unavailable</skipped></testcase><testcase classname="tests.test_result_cleanup" name="test_cleanup_removes_outputs_and_related_snapshots_preserves_inputs" time="0.061" /><testcase classname="tests.test_result_cleanup" name="test_cleanup_requires_explicit_full_rerun" time="0.001" /><testcase classname="tests.test_result_cleanup" name="test_bad_new_inputs_leave_previous_results" time="0.006" /><testcase classname="tests.test_result_library" name="test_catalog_keeps_distinct_mechanisms_and_skips_history" time="0.014" /><testcase classname="tests.test_result_library" name="test_persistent_view_is_independent_of_last_run" time="0.012" /><testcase classname="tests.test_result_library" name="test_batch_archive_preserves_inputs_and_history_references" time="0.016" /><testcase classname="tests.test_run_ownership" name="test_refresh_reconnects_and_can_cancel_without_session_event" time="0.011" /><testcase classname="tests.test_run_ownership" name="test_other_process_and_unknown_owner_block_start" time="0.010" /><testcase classname="tests.test_run_ownership" name="test_refreshed_gui_disables_start_and_enables_cancel" time="2.155" /><testcase classname="tests.test_saved_runs" name="test_cache_identity_independent_of_result_directory_and_figures" time="0.547" /><testcase classname="tests.test_saved_runs" name="test_actual_saved_runs_combine_without_touching_histories" time="0.005"><skipped type="pytest.skip" message="Local actual data not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_saved_runs.py:22: Local actual data not distributed</skipped></testcase><testcase classname="tests.test_saved_runs" name="test_same_label_different_mechanism_rejected" time="0.004"><skipped type="pytest.skip" message="Saved demo not distributed">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_saved_runs.py:36: Saved demo not distributed</skipped></testcase><testcase classname="tests.test_simulation.TestSampleRisingPressure" name="test_sample_pressure_no_rise" time="0.004" /><testcase classname="tests.test_simulation.TestSampleRisingPressure" name="test_sample_pressure_rise" time="0.012" /><testcase classname="tests.test_simulation.TestCreateVolumeHistory" name="test_volume_profile_no_pressure_rise" time="0.056" /><testcase classname="tests.test_simulation.TestCreateVolumeHistory" name="test_artificial_volume_profile_nitrogen" time="0.050" /><testcase classname="tests.test_simulation.TestVolumeProfile" name="test_zero_velocity_after_end" time="0.002" /><testcase classname="tests.test_simulation.TestVolumeProfile" name="test_interpolated_velocity" time="0.001" /><testcase classname="tests.test_simulation.TestVolumeProfile" name="test_real_interpreted_velocity" time="0.019" /><testcase classname="tests.test_simulation.TestPressureRiseProfile" name="test_artificial_volume_profile" time="0.526" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_max_species" time="0.001" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_max_derivative" time="0.005" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_max_derivative_species" time="0.001" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_max_selects_largest_peak_not_first" time="0.001" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_d_dt_max_selects_largest_derivative_not_first" time="0.004" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_half_max" time="0.001" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_derivative_max_extrapolated" time="0.001" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_derivative_max_extrapolated_nonpositive_derivative_returns_zero" time="0.001" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_flat_signal_returns_zero_without_dumping_target_data[max]" time="0.005" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_flat_signal_returns_zero_without_dumping_target_data[d/dt max]" time="0.005" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_flat_signal_returns_zero_without_dumping_target_data[1/2 max]" time="0.005" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_flat_signal_returns_zero_without_dumping_target_data[d/dt max extrapolated]" time="0.004" /><testcase classname="tests.test_simulation.TestGetIgnitionDelay" name="test_not_supported_type" time="0.001" /><testcase classname="tests.test_simulation.TestSimulation" name="test_shock_tube_setup_case" time="0.386" /><testcase classname="tests.test_simulation.TestSimulation" name="test_shock_tube_temperature_target_setup_case" time="0.294" /><testcase classname="tests.test_simulation.TestSimulation" name="test_shock_tube_pressure_rise_setup_case" time="0.438" /><testcase classname="tests.test_simulation.TestSimulation" name="test_rcm_setup_case" time="0.299" /><testcase classname="tests.test_simulation.TestSimulation" name="test_shock_tube_run_cases" time="0.855" /><testcase classname="tests.test_simulation.TestSimulation" name="test_shock_tube_pressure_rise_run_cases" time="0.516" /><testcase classname="tests.test_simulation.TestSimulation" name="test_rcm_run_cases" time="0.733" /><testcase classname="tests.test_simulation.TestSimulation" name="test_capitalization_species_target" time="0.076" /><testcase classname="tests.test_species_profiles" name="test_time_profile_units_and_exact_cv_reference" time="0.328" /><testcase classname="tests.test_species_profiles" name="test_burner_profile_inputs_are_not_local_inlet_temperatures" time="0.036" /><testcase classname="tests.test_species_profiles" name="test_burner_missing_flow_and_temperature_extrapolation_are_blocked" time="0.048" /><testcase classname="tests.test_species_profiles" name="test_burner_species_prediction_and_imposed_temperature" time="0.436" /><testcase classname="tests.test_species_profiles" name="test_ignition_fallback_is_explicit_and_retains_original_definition" time="0.342" /><testcase classname="tests.test_species_profiles" name="test_valid_ignition_does_not_change_when_fallback_is_enabled" time="0.035" /><testcase classname="tests.test_species_profiles" name="test_profile_controls_save_and_disable_fallback" time="1.660" /><testcase classname="tests.test_species_profiles" name="test_burner_without_reactions_preserves_inlet_species" time="0.093" /><testcase classname="tests.test_species_profiles" name="test_profile_shares_species_grids_instruments_and_dense_points[False]" time="0.495" /><testcase classname="tests.test_species_profiles" name="test_profile_shares_species_grids_instruments_and_dense_points[True]" time="0.912" /><testcase classname="tests.test_species_profiles" name="test_different_initial_states_are_separate_profile_solves" time="0.036" /><testcase classname="tests.test_species_profiles" name="test_native_profile_sensitivity_uses_selected_time" time="0.191" /><testcase classname="tests.test_species_profiles" name="test_profile_analysis_gui_keeps_time_selection_after_grouping" time="2.110" /><testcase classname="tests.test_ui_data_selection" name="test_filtered_selection_preserves_hidden_and_normalizes_imports" time="0.004" /><testcase classname="tests.test_ui_feedback" name="test_receipt_persists_and_failure_clears_success" time="2.291" /><testcase classname="tests.test_ui_feedback" name="test_grid_receipt_survives_automatic_rerun" time="1.662"><failure message="AssertionError: assert '写入文件' in '加密设置已应用到 全部机理（统一设置）：每组总点数 59。已更新当前运行配置；请重新检查任务。'&#10; +  where '加密设置已应用到 全部机理（统一设置）：每组总点数 59。已更新当前运行配置；请重新检查任务。' = Success().value">def test_grid_receipt_survives_automatic_rerun():
+        at = AppTest.from_function(grid_app).run()
+        at.number_input(key='grid_count_input').set_value(59)
+        at.button[0].click().run()
+        assert not at.exception
+        assert '每组总点数 59' in at.success[0].value
+&gt;       assert '写入文件' in at.success[0].value
+E       AssertionError: assert '写入文件' in '加密设置已应用到 全部机理（统一设置）：每组总点数 59。已更新当前运行配置；请重新检查任务。'
+E        +  where '加密设置已应用到 全部机理（统一设置）：每组总点数 59。已更新当前运行配置；请重新检查任务。' = Success().value
+
+tests\test_ui_feedback.py:46: AssertionError</failure></testcase><testcase classname="tests.test_ui_feedback" name="test_disabled_grid_receipt_is_accurate" time="1.633" /><testcase classname="tests.test_ui_feedback" name="test_generate_configuration_receipt_with_real_xml" time="1.784"><failure message="KeyError: 'input_datasets'">def test_generate_configuration_receipt_with_real_xml():
+        from pyteck.respecth.runner import project_root
+        root = project_root()
+        at = AppTest.from_file(str(root / 'src/pyteck/respecth/app.py'), default_timeout=30)
+        at.run()
+        path = str(next((root.parent / 'exp5').glob('*.xml')))
+&gt;       at.multiselect(key='input_datasets').set_value([path]).run()
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_ui_feedback.py:67: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WidgetList(), key = 'input_datasets'
+
+    def __call__(self, key: str) -&gt; El_co:
+        """Return the first element in this collection with the given user key.
+    
+        The same key can appear on different element types, so this returns the
+        first match in this collection. Use ``get_by_key`` when an ambiguous
+        key should raise.
+        """
+        for e in self._list:
+            if getattr(e, "key", None) == key:
+                return e
+&gt;       raise KeyError(key)
+E       KeyError: 'input_datasets'
+
+.venv313\Lib\site-packages\streamlit\testing\v1\element_tree.py:379: KeyError</failure></testcase><testcase classname="tests.test_ui_figures" name="test_single_image_default_and_bounded_gallery" time="2.000" /><testcase classname="tests.test_ui_figures" name="test_one_bad_image_does_not_hide_remaining_figures" time="1.887" /><testcase classname="tests.test_ui_figures" name="test_gallery_page_loads_at_most_twelve" time="1.843" /><testcase classname="tests.test_ui_state" name="test_input_update_preserves_options_without_mutating_source" time="0.006" /><testcase classname="tests.test_ui_state" name="test_check_identity_ignores_presentation_but_hashes_input_contents" time="0.011" /><testcase classname="tests.test_ui_state" name="test_snapshot_config_uses_loaded_result_not_independent_draft" time="0.001" /><testcase classname="tests.test_ui_state" name="test_component_baseline_only_marks_selected_components" time="0.002" /><testcase classname="tests.test_ui_state" name="test_reset_new_session_removes_old_input_and_confirmations" time="0.001" /><testcase classname="tests.test_ui_summary" name="test_real_old_batch_is_not_selected_clear_batch" time="0.001"><skipped type="pytest.skip" message="Local actual-run artifacts unavailable">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ui_summary.py:10: Local actual-run artifacts unavailable</skipped></testcase><testcase classname="tests.test_ui_summary" name="test_actual_six_xml_comparison_reports_missing_31_and_diagnostic_charts" time="0.000"><skipped type="pytest.skip" message="Local actual-run artifacts unavailable">D:\BaiduSyncdisk\Works\CH3NH2\机理优化\pyteck-respecth\tests\test_ui_summary.py:23: Local actual-run artifacts unavailable</skipped></testcase><testcase classname="tests.test_ui_summary" name="test_pending_cases_and_missing_scores_are_not_success_or_zero" time="0.001" /><testcase classname="tests.test_ui_workspace" name="test_startup_waits_then_uses_selected_directory" time="3.417" /><testcase classname="tests.test_ui_workspace" name="test_invalid_and_conflicting_locations" time="0.013" /><testcase classname="tests.test_ui_workspace" name="test_external_workspace_supports_explicit_save" time="0.018" /><testcase classname="tests.test_unified_result_library" name="test_preview_shared_and_exclusive_datasets_without_loading_histories" time="0.008" /><testcase classname="tests.test_unified_result_library" name="test_catalog_includes_temporary_runs_and_independent_analysis" time="0.024" /><testcase classname="tests.test_unified_result_library" name="test_catalog_finds_figures_only_snapshot" time="0.012" /><testcase classname="tests.test_unified_result_library" name="test_recent_workspace_metadata_is_bounded_and_does_not_bind_service" time="0.048" /><testcase classname="tests.test_workload" name="test_existing_new_failed_blocked_accounting" time="0.018" /><testcase classname="tests.test_workload" name="test_missing_invalid_histories_and_predictions_not_reused" time="0.019" /><testcase classname="tests.test_workload" name="test_external_success_overrides_local_failure" time="0.014" /><testcase classname="tests.test_workload" name="test_mechanism_grid_override_preserves_other_case_ids" time="0.152" /></testsuite></testsuites>

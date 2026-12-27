@@ -1,3 +1,4 @@
+import hashlib
 import json
 import shutil
 from dataclasses import asdict
@@ -46,15 +47,23 @@ def test_active_snapshot_and_refresh_preserve_owner_and_old_view(active_batch, t
         manifest, _, _, loaded = runner.load_run(first)
         assert manifest['snapshot']['pending_cases'] == 1
         assert loaded[0].status == 'success'
+        assert loaded[1].status == 'pending_at_snapshot'
         assert loaded[1].metadata['snapshot_pending']
         assert loaded[0].history_path != results[0]['history_path']
         retained = Path(loaded[0].history_path)
-        modified = retained.stat().st_mtime_ns
+        frozen = {p.relative_to(first): hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in first.rglob('*') if p.is_file()}
         (source/'cache'/f"{results[1]['case_id']}.json").write_text(json.dumps(results[1]))
         second = live_snapshot.create_completed_snapshot(source)
         assert all(r.status == 'success' for r in runner.load_run(second)[3])
-        assert second == first  # One refreshed view per batch, not growing snapshots.
-        assert retained.stat().st_mtime_ns == modified
+        assert second != first
+        assert live_snapshot.create_completed_snapshot(source) == second
+        assert runner.load_run(first)[3][1].status == 'pending_at_snapshot'
+        with open(results[0]['history_path'], 'ab') as history:
+            history.write(b'changed after publication')
+        assert {p.relative_to(first): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in first.rglob('*') if p.is_file()} == frozen
+        assert retained.read_bytes() != Path(results[0]['history_path']).read_bytes()
     assert (source/'manifest.json').read_bytes() == original
     assert (source/'run.lock').read_bytes() == lock
 
@@ -105,13 +114,11 @@ def load_after_widget(source):
 
 def test_snapshot_load_after_directory_widget(active_batch, tmp_path):
     from streamlit.testing.v1 import AppTest
-    from pyteck.respecth import result_library
     source, _ = active_batch
     (source/'progress.json').write_text('{"status":"running"}')
     with patch.object(live_snapshot, 'project_root', return_value=tmp_path), \
          patch.object(runner, 'project_root', return_value=tmp_path), \
-         patch.object(result_access, 'project_root', return_value=tmp_path), \
-         patch.object(result_library, 'project_root', return_value=tmp_path):
+         patch.object(result_access, 'project_root', return_value=tmp_path):
         at = AppTest.from_function(load_after_widget, args=(str(source),), default_timeout=30).run()
         at.button[0].click().run()
         assert not at.exception
@@ -122,7 +129,6 @@ def test_snapshot_load_after_directory_widget(active_batch, tmp_path):
 
 def test_same_loader_reads_full_batch_after_completion(active_batch, tmp_path):
     from streamlit.testing.v1 import AppTest
-    from pyteck.respecth import result_library
     source, results = active_batch
     manifest = json.loads((source/'manifest.json').read_text())
     manifest.update(status='completed', results=results)
@@ -130,8 +136,7 @@ def test_same_loader_reads_full_batch_after_completion(active_batch, tmp_path):
     (source/'progress.json').write_text('{"status":"completed"}')
     (source/'run.lock').unlink()
     with patch.object(runner, 'project_root', return_value=tmp_path), \
-         patch.object(result_access, 'project_root', return_value=tmp_path), \
-         patch.object(result_library, 'project_root', return_value=tmp_path):
+         patch.object(result_access, 'project_root', return_value=tmp_path):
         at = AppTest.from_function(load_after_widget, args=(str(source),), default_timeout=30).run()
         at.button[0].click().run()
         assert not at.exception

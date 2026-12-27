@@ -36,17 +36,16 @@ def minimal_run(path):
     (path / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
 
 
-def test_load_recovers_dead_owner_without_solver(tmp_path):
+def test_load_reports_dead_owner_without_recovery(tmp_path):
     minimal_run(tmp_path)
     (tmp_path / 'run.lock').write_text('{"pid": 99999999, "thread": 0}')
+    original = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
     with patch.object(runner, 'project_root', return_value=tmp_path.parent), \
          patch.object(runner.psutil, 'pid_exists', return_value=False), \
          patch.object(runner, 'simulate_case', side_effect=AssertionError('must not solve')):
         manifest, _, _, _ = runner.load_run(tmp_path)
-    assert manifest['status'] == 'cancelled'
-    assert not (tmp_path / 'run.lock').exists()
-    assert (tmp_path / 'progress.json').exists()
-    assert list((tmp_path / 'recovery-backups').glob('*/manifest.json'))
+    assert manifest['status'] == 'interrupted'
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == original
 
 
 def test_load_refuses_live_owner(tmp_path):

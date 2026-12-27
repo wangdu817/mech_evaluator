@@ -58,17 +58,25 @@ def test_external_success_overrides_local_failure(tmp_path):
     save(tmp_path, 'good', status='solver_failed')
     prior = save(tmp_path, 'prior')
     prior.case_id = 'good'
+    with h5py.File(prior.history_path, 'r+') as history:
+        history.attrs['case_id'] = 'good'
     result = cached_result(case('good'), tmp_path, {'good':(prior,'external')})
     assert result.status == 'success' and result.metadata['reused_from'] == 'external'
 
 
-def test_mechanism_grid_override_preserves_other_case_ids():
+def test_mechanism_grid_override_preserves_other_case_ids(tmp_path, monkeypatch):
     from pathlib import Path
     from pyteck.respecth.runner import load_config, prepare_run
     root = Path(__file__).resolve().parents[1]
     config = load_config(root/'examples/respecth/demo.yaml')
+    monkeypatch.setenv('PYTECK_WORKSPACE', str(tmp_path))
+    config.output = str(tmp_path/'run')
     config.grid = {'enabled':True, 'mode':'count', 'points':8}
-    config.mechanisms = [dict(config.mechanisms[0], id='old'), dict(config.mechanisms[0], id='new')]
+    old, new = (dict(entry, id=identity) for entry, identity in zip(config.mechanisms, ('old', 'new')))
+    config.mechanisms = [old, dict(old, id='new')]
+    with pytest.raises(ValueError, match='Mechanism alias conflict'):
+        prepare_run(config)
+    config.mechanisms[1] = new
     _, before, _ = prepare_run(config)
     config.mechanisms[1]['grid'] = {'enabled':True, 'mode':'count', 'points':12}
     _, after, _ = prepare_run(config)

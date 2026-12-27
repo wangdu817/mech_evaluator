@@ -106,21 +106,23 @@ def ignition_settings(settings, mechanism):
     return resolved
 
 
-def render_profile_controls(data):
+def render_profile_controls(data, kinds=None, disabled=False):
     import streamlit as st
-    import yaml
-    with st.expander('瞬态 / 平焰剖面与点火定义'):
+    kinds = set(kinds) if kinds is not None else {'ignition', 'burner_profile', 'profile'}
+    if disabled or not kinds.intersection({'ignition', 'burner_profile', 'profile'}):
+        return
+    if 'ignition' not in kinds:
+        return
+    with st.expander('点火定义与剖面模型说明'):
         policy = data.get('solver', {}).get('ignition_fallback', 'temperature_gradient')
         if st.session_state.get('ignition_policy_source') != policy:
             st.session_state['ignition_policy_source'] = policy
             st.session_state['ignition_fallback_enabled'] = policy == 'temperature_gradient'
         enabled = st.checkbox('文献点火定义无法实现时，使用最大 dT/dt 时刻替代', key='ignition_fallback_enabled', persist_state='session')
-        st.caption('默认开启。仅在定义未实现或机理缺少指定目标（如 OH*）时替代；原定义、实际定义及原因写入结果和导出。未点火或峰值不在时间窗内仍报告失败，不伪造延迟。')
         if st.button('应用点火定义设置'):
             data.setdefault('solver', {})['ignition_fallback'] = 'temperature_gradient' if enabled else 'none'
-            st.session_state['config_text'] = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
+            from .ui_state import apply_config
+            apply_config(st.session_state, data)
             from .ui_feedback import action_success
             action_success('点火定义设置已应用；请重新预检查。' + ('无法实现的定义将使用最大 dT/dt，并保留替代标记。' if enabled else '已关闭温度梯度替代。'))
             st.rerun()
-        st.caption('激波管组分时间历程：绝热定容，按 XML 时间点提取。平焰物种剖面：给定 T(z)，需要 z=0 起始温度及全域覆盖、入口质量通量（或入口流速）、P/入口组成和机理输运数据。可从 XML 提供 T(z)，或在完整配置中设置 temperature_profile。')
-        st.caption('同一物理工况的时间/轴向曲线共享一次完整求解，所有物种及测量位置从同一解采样。任务数按物理曲线计数，覆盖率按实验测量值计数；容差或网格验证另计。')

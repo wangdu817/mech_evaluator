@@ -11,14 +11,18 @@ from .atomic_io import atomic_json
 def analysis_reports(root=None):
     root=Path(root) if root else project_root()
     yield from (root/'results/analysis').glob('*/report.json')
-    yield from (root/'results/projects').glob('*/analysis/*/report.json')
+    yield from (root/'sessions').glob('*/analysis/*/report.json')
+    # Portable project reports are opened through project_repository before
+    # numerical use; discover them here without modifying immutable revisions.
+    yield from (root/'sessions').glob('*/views/*/analysis/*/report.json')
 
 
 def numeric_signature():
     from .analysis_job import run_job
     root=Path(__file__).parent
     signature=digest({'cantera':ct.__version__,'job':inspect.getsource(run_job),
-        'sources':{name:file_hash(root/name) for name in ['analysis.py','native_analysis.py','solvers.py','history_io.py','gas_io.py']}})
+        'sources':{name:file_hash(root/name) for name in ['analysis.py','analysis_reconstruction.py','native_analysis.py','solvers.py','history_io.py','gas_io.py','../gas_io.py']},
+        'backend_sources': {p.name:file_hash(p) for p in sorted((root/'backends').glob('*.py'))}})
     # Only exact reviewed source revisions may reuse the preceding signature.
     # Any numerical edit produces another digest and bypasses this mapping.
     compatibility=root/'analysis_cache_compatibility.json'
@@ -27,9 +31,15 @@ def numeric_signature():
 
 
 def payload_identity(payload, component=None, *, matrix_view=False):
+    from .analysis_support import require_analysis_backend
+    require_analysis_backend(payload["case"])
     case=dict(payload['case']);mechanism=dict(case['mechanism'])
     # Full chemistry identity includes original input hashes and phase/map.
     mechanism.pop('path',None);mechanism.pop('provenance',None)
+    if case.get('config', {}).get('backend') == 'chemkin':
+        from .backend_identity import mechanism_backend_identity
+        from .models import case_from_dict
+        mechanism['backend_inputs'] = mechanism_backend_identity(case_from_dict(payload['case']).mechanism, 'chemkin')
     case['mechanism']=mechanism
     result=dict(payload['result']);history=Path(result.pop('history_path'))
     result.pop('metadata',None)

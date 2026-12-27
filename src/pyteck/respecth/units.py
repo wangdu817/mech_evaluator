@@ -12,6 +12,7 @@ FACTORS = {
     "L": ("volume", 1e-3), "m": ("length", 1.),
     "cm": ("length", 1e-2), "mm": ("length", 1e-3),
     "m/s": ("speed", 1.), "cm/s": ("speed", .01),
+    "mm/s": ("speed", .001),
     "mole fraction": ("fraction", 1.), "percent": ("fraction", .01),
     "%": ("fraction", .01), "ppm": ("fraction", 1e-6),
     "unitless": ("dimensionless", 1.), "dimensionless": ("dimensionless", 1.),

@@ -9,7 +9,8 @@ def prepare(tmp_path):
     jobs=[]
     for i in range(2):
         job=tmp_path/f'results/analysis/job{i}/job.json';job.parent.mkdir(parents=True)
-        job.write_text('{}')
+        job.write_text(json.dumps({'case': {'id': str(i), 'config': {'backend': 'cantera'}}}),
+                       encoding='utf-8')
         (job.parent/'report.json').write_text(json.dumps({'status':'completed','case':{'id':str(i)}}))
         jobs.append({'job':str(job),'label':str(i)})
     path=directory/'jobs.json';path.write_text(json.dumps({'jobs':jobs}))

@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+- Keep one macro set per figure by default; add saved, explicit composite figures with whole-cohort single-variable filtering or free selection on matching observables and scan axes.
+- Share common conditions once per composite and label differing conditions, retaining source-specific coordinates and ordinary set figures.
+
 ## [0.2.6] - 2026-07-24
 ### Added
 - GitHub Actions for continuous integration (multi-OS, Python 3.10+) and trusted PyPI publishing, replacing Travis CI and AppVeyor

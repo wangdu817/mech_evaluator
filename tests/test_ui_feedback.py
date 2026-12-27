@@ -1,4 +1,6 @@
 """Receipts survive reruns and distinguish applied settings from saved files."""
+from pathlib import Path
+import pytest
 import yaml
 from streamlit.testing.v1 import AppTest
 
@@ -43,7 +45,8 @@ def test_grid_receipt_survives_automatic_rerun():
     at.button[0].click().run()
     assert not at.exception
     assert '每组总点数 59' in at.success[0].value
-    assert '写入文件' in at.success[0].value
+    assert '已更新当前运行配置' in at.success[0].value
+    assert '重新检查任务' in at.success[0].value
     assert yaml.safe_load(at.session_state['config_text'])['grid']['points'] == 59
     at.run()
     assert '每组总点数 59' in at.success[0].value
@@ -58,21 +61,38 @@ def test_disabled_grid_receipt_is_accurate():
     assert yaml.safe_load(at.session_state['config_text'])['grid']['enabled'] is False
 
 
-def test_generate_configuration_receipt_with_real_xml():
-    from pyteck.respecth.runner import project_root
-    root = project_root()
+def test_generate_configuration_receipt_with_real_xml(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    paths = sorted((root.parent / 'exp5').glob('*.xml'))
+    if not paths:
+        pytest.skip('Local actual XML unavailable')
+    monkeypatch.setenv('PYTECK_WORKSPACE', str(tmp_path / 'workspace'))
+    path = str(paths[0])
+    mechanisms = [{'id': 'h2o2', 'path': str(root / 'examples/respecth/mechanisms/h2o2.yaml')}]
     at = AppTest.from_file(str(root / 'src/pyteck/respecth/app.py'), default_timeout=30)
+    initial = {'workspace_home_done':True, 'workspace_root': str(tmp_path / 'workspace'),
+               'data_root': str(root.parent / 'exp5'),
+               'mechanism_folder': str(root / 'examples/respecth/mechanisms'),
+               'mechanism_entries': mechanisms,
+               'mechanism_list_yaml': yaml.safe_dump(mechanisms)}
+    for key, value in initial.items():
+        at.session_state[key] = value
     at.run()
-    path = str(next((root.parent / 'exp5').glob('*.xml')))
-    at.multiselect(key='input_datasets').set_value([path]).run()
-    button = next(b for b in at.button if b.label == '生成运行配置')
-    button.click().run()
     assert not at.exception
-    count = len(at.session_state['mechanism_entries'])
-    assert any(f'运行配置已生成：1 份 XML、{count} 个机理' in s.value for s in at.success)
+    from tests.test_experiment_discovery import check_experiments_in_table
+    check_experiments_in_table(at, [path])
+    next(b for b in at.button if b.label == '应用输入并配置任务').click().run()
+    assert not at.exception
+    config = yaml.safe_load(at.session_state['config_text'])
+    assert config['datasets'] == [path]
+    assert config['mechanisms'] == mechanisms
+    assert at.session_state['main_page'] == 'config'
+    assert any('输入已应用' in s.value for s in at.success)
     at.run()
-    assert any('运行配置已生成' in s.value for s in at.success)
-    at.multiselect(key='input_datasets').set_value([]).run()
-    next(b for b in at.button if b.label == '生成运行配置').click().run()
+    assert any('输入已应用' in s.value for s in at.success)
+    at.radio(key='main_page').set_value('data').run()
+    check_experiments_in_table(at, [])
+    next(b for b in at.button if b.label == '应用输入并配置任务').click().run()
     assert any('请先选择至少一份实验 XML' in e.value for e in at.error)
-    assert not any('运行配置已生成' in s.value for s in at.success)
+    assert not any('输入已应用' in s.value for s in at.success)
+    assert yaml.safe_load(at.session_state['config_text']) == config

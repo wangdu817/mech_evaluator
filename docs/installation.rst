@@ -4,7 +4,7 @@ Installation
 Requirements
 ------------
 
-PyTeCK requires **Python 3.10 or newer** and the following packages, which are
+PyTeCK requires **Python 3.12 or newer** and the following packages, which are
 installed automatically with any of the methods below:
 
 - `NumPy <https://numpy.org>`_ (>= 2.0)
@@ -158,3 +158,12 @@ Building the documentation
 
 The rendered HTML is written to ``docs/_build/html``; open ``index.html`` in a
 browser to view it.
+
+Optional Ansys Chemkin backend
+-----------------------------
+
+Install the optional Python adapter with ``python -m pip install -e ".[chemkin]"``.
+A local licensed Ansys Chemkin installation (2025 R2 or later) is also required.
+Use ``pyteck-respecth doctor chemkin`` before running a Chemkin configuration.
+The default Cantera backend does not load or require the Ansys library.
+See ``docs/guides/CHEMKIN.md`` for configuration, model assumptions and limits.

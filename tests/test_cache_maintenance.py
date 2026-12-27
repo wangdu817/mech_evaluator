@@ -60,8 +60,16 @@ def test_busy_blocks_all_and_changed_files_not_deleted(tmp_path):
 def test_actual_live_owner_prevents_cleanup(tmp_path):
     lock=tmp_path/'results/batch/run.lock';lock.parent.mkdir(parents=True)
     lock.write_text(json.dumps({'pid':os.getpid(),'thread':threading.get_ident()}))
+    (lock.parent/'results.zip').write_bytes(b'active archive')
+    unrelated=tmp_path/'.pyteck/cache/downloads/results.zip'
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_bytes(b'independent download')
     assert any('批量' in r for r in cm.busy_reasons(tmp_path))
-    assert cm.cleanup(tmp_path)['blocked']
+    report=cm.cleanup(tmp_path,['archives'])
+    assert report['blocked']
+    assert report['deleted']==1
+    assert (lock.parent/'results.zip').is_file()
+    assert not unrelated.exists()
 
 
 def test_release_only_views_and_keep_task_controls():
@@ -77,25 +85,15 @@ def test_release_only_views_and_keep_task_controls():
     assert state['loaded_run']=='in use'
 
 
-def cache_app(root):
-    import streamlit as st
-    from pathlib import Path
-    from pyteck.respecth.ui_cache import render_cache_controls
-    st.session_state.setdefault('cache_controls',True)
-    render_cache_controls(Path(root))
-
-
-def test_gui_reports_success_and_releases_views(tmp_path):
-    from streamlit.testing.v1 import AppTest
-    fixture(tmp_path)
-    with patch.object(cm,'busy_reasons',return_value=[]):
-        app=AppTest.from_function(cache_app,args=(str(tmp_path),),default_timeout=30).run()
-        assert not app.exception
-        next(b for b in app.button if b.label=='检查缓存占用').click().run()
-        assert not app.exception and len(app.dataframe)==1
-        next(b for b in app.button if b.label=='清理所选缓存').click().run()
-        assert not app.exception and any('清理完成' in s.value for s in app.success)
-        app.session_state['loaded_run']='view'
-        next(b for b in app.button if b.label=='释放当前载入结果的内存').click().run()
-        assert not app.exception
-        assert any('已卸载' in s.value for s in app.info)
+def test_startup_cleanup_is_bounded_and_preserves_registered_state(tmp_path):
+    downloads=tmp_path/'.pyteck/cache/downloads';downloads.mkdir(parents=True)
+    expired=downloads/'old.zip.tmp';expired.write_bytes(b'expired')
+    fresh=downloads/'fresh.zip.tmp';fresh.write_bytes(b'fresh')
+    owned=downloads/'owned.zip.tmp';owned.write_bytes(b'owned')
+    owned.with_suffix('.tmp.owner').write_text('active writer')
+    os.utime(expired,(time.time()-90000,)*2);os.utime(owned,(time.time()-90000,)*2)
+    state=tmp_path/'.pyteck/state/sessions/a.json';state.parent.mkdir(parents=True);state.write_text('recovery')
+    with patch.object(cm,'inventory',side_effect=AssertionError('startup must not scan numerical roots')):
+        report=cm.cleanup_registered_obsolete(tmp_path)
+    assert report['deleted']==1 and not expired.exists()
+    assert fresh.exists() and owned.exists() and state.read_text()=='recovery'

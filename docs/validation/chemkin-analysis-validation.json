@@ -1,0 +1,72 @@
+{
+  "validated_date": "2026-11-11",
+  "implementation_status": "partial",
+  "native_backend": "Chemkin 252 / PyChemkin 0.2.0",
+  "temperature_sensitivity": {
+    "status": "passed_public_entry_smoke",
+    "method": "Chemkin native ASEN equations; official GenericClosed/GetSolution",
+    "reference_time": 0.0005402180011973528,
+    "baseline_K": 1446.095,
+    "reaction_numbers": [
+      1,
+      2,
+      3
+    ],
+    "coefficients": [
+      4.768865e-05,
+      0.001010899,
+      1.433165
+    ],
+    "tolerance_verification": false,
+    "independent_cantera_comparison": {
+      "cantera_temperature": 1445.3829558888779,
+      "chemkin_temperature": 1446.095,
+      "cantera_coefficients": [
+        4.7357947570235785e-05,
+        0.0010065769953548952,
+        1.435272179259043
+      ],
+      "chemkin_coefficients": [
+        4.768865e-05,
+        0.001010899,
+        1.433165
+      ],
+      "temperature_relative_difference": 0.000492633532325194,
+      "coefficient_relative_differences": [
+        0.006983039737390547,
+        0.00429376457543713,
+        0.0014681391372964895
+      ],
+      "status": "passed_comparison_within_1_percent"
+    },
+    "previous_comparison_attempt": "cancelled_by_existing_memory_guard: available 1.98 GiB below reserve 3.17 GiB"
+  },
+  "rop_validation": {
+    "status": "passed",
+    "tests": 2,
+    "scope": "single reaction and full h2o2 mechanism, three temperature/pressure states; native source balance and independent fixed-state reference",
+    "rate_input_basis_v252": "mole fractions, direct native API; PyChemkin helper passes mass fractions"
+  },
+  "limitations": [
+    "native export may omit requested reactions even with EPST/EPSS=0 and GetSolution -all; missing requested columns are rejected",
+    "native flame-speed sensitivity output not integrated",
+    "full species and concentration sensitivity require complete native derivative matrices; unvalidated",
+    "JSR and burner solver restrictions unchanged",
+    "native AROP/net-table presentation pending; current ROP is gross flux from Chemkin native qf/qr"
+  ],
+  "evidence_directory": ".cache/native-analysis-vy7kl6h1",
+  "focused_offline_tests": {
+    "passed": 92,
+    "deselected": 2
+  },
+  "cantera_regression_note": "Memory retry restored a fresh ASCII Cantera data directory. Focused existing Cantera and new diagnostic regressions: 29 passed, 1 skipped.",
+  "memory_retry": {
+    "available_GiB": 6.72,
+    "guard_reason": "",
+    "status": "comparison_completed",
+    "regression_tests": {
+      "passed": 29,
+      "skipped": 1
+    }
+  }
+}

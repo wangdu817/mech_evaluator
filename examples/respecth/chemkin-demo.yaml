@@ -1,0 +1,24 @@
+# Synthetic software demonstration; requires local Ansys Chemkin and a license.
+schema_version: 1
+datasets:
+- synthetic-pfr.xml
+- synthetic-jsr.xml
+- synthetic-ignition.xml
+- synthetic-flame.xml
+- synthetic-time-profile.xml
+- synthetic-burner-profile.xml
+mechanisms:
+- id: h2o2-chemkin
+  path: mechanisms/h2o2.yaml
+output: ../../results/chemkin-demo
+solver:
+  backend: chemkin
+  verify: true
+  chemkin:
+    max_workers: 1
+    timeout_seconds: 1800
+grid:
+  enabled: false
+workers: 2
+figure: {}
+scoring: {}

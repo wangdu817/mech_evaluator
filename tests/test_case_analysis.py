@@ -154,3 +154,4 @@ def test_diagnostic_table_uses_the_displayed_units():
     assert displayed['predicted']==pytest.approx(500)
     assert displayed['residual']==pytest.approx(-300)
     assert row['experimental']==.0008
+

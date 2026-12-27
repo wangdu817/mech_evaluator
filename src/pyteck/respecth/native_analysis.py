@@ -18,8 +18,8 @@ from .history_io import DiskHistory
 def guard(cancel_file):
     if cancel_file and Path(cancel_file).exists():
         raise Cancelled('Analysis cancellation requested')
-    from .memory_control import pressure_reason
-    reason=pressure_reason()
+    from .memory_control import process_pressure_reason
+    reason=process_pressure_reason()
     if reason: raise Cancelled(reason)
 
 
@@ -67,6 +67,10 @@ def species_sensitivity_view(path, species, quantity='X', floor=1e-20):
     if quantity not in {'X', 'Y', 'C'}:
         raise ValueError('Choose X, Y or C')
     with h5py.File(path, 'r') as stream:
+        if quantity not in stream or not stream[quantity].attrs.get('available', True):
+            raise ValueError('Requested sensitivity quantity was not provided by the native calculation')
+        backend = str(stream.attrs.get('backend', 'cantera'))
+        method = str(stream.attrs.get('method', 'Saved Cantera native matrix; no new integration'))
         names = stream['species'].asstr()[:].tolist()
         index = names.index(species)
         baseline = float(stream[quantity+'/baseline'][index])
@@ -77,7 +81,7 @@ def species_sensitivity_view(path, species, quantity='X', floor=1e-20):
              'derivative':float(d), 'coefficient':float(d/baseline) if abs(baseline)>floor else None,
              'status':'success' if np.isfinite(d) else 'solver_failed'} for i, eq, d in zip(indices, equations, derivatives)]
     return {'target_key':species, 'quantity':quantity, 'baseline':baseline, 'zero_floor':floor,
-            'rows':rows, 'reaction_indices':indices.tolist(), 'method':'Saved Cantera native matrix; no new integration',
+            'rows':rows, 'reaction_indices':indices.tolist(), 'backend':backend, 'method':method,
             'tolerance_verification':False, 'all_species_path':str(path)}
 
 
@@ -109,6 +113,8 @@ def observable_derivatives(reactor, net, target, mapping, kind):
 
 
 def native_reactor(case, target, indices, tighten, workdir, floor, cancel_file=None):
+    from .analysis_support import require_cantera_analysis as require_analysis_backend
+    require_analysis_backend(case)
     local = case_from_dict(copy.deepcopy(asdict(case)))
     if case.kind == 'profile':
         # Diagnostics request one time on the shared batch trajectory. Integrate
@@ -174,6 +180,8 @@ def native_reactor(case, target, indices, tighten, workdir, floor, cancel_file=N
 
 
 def native_flame(case, result, indices, tighten, cancel_file=None):
+    from .analysis_support import require_cantera_analysis as require_analysis_backend
+    require_analysis_backend(case)
     from .gas_io import load_gas
     guard(cancel_file)
     gas = load_gas(case.mechanism.path, case.mechanism.phase)

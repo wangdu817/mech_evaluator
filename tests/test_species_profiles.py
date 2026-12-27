@@ -26,7 +26,7 @@ def xml_profile(tmp_path, burner=False):
     <component><speciesLink preferredKey="AR"/><amount units="mole fraction">0.7</amount></component></property>'''
     common += ('<property name="mass flux" units="kg/m2/s"><value>0.05</value></property>' if burner else
                '<property name="temperature" units="K"><value>1100</value></property>')
-    data = f'<dataGroup id="species"><property id="x7" name="{coordinate}" units="{unit}"/><property id="x2" name="composition" units="mole fraction"><speciesLink preferredKey="OH"/></property>'
+    data = f'<dataGroup id="species"><property id="x7" name="{coordinate}" units="{unit}"/><property id="x2" name="composition" units="mole fraction" instrument="FTIR"><speciesLink preferredKey="OH"/></property>'
     data += ''.join(f'<dataPoint><x7>{x}</x7><x2>{y}</x2></dataPoint>' for x,y in rows) + '</dataGroup>'
     if burner:
         data += '<dataGroup id="temperature"><property id="z" name="distance" units="mm"/><property id="T" name="temperature" units="K"/>'
@@ -176,7 +176,7 @@ def test_profile_shares_species_grids_instruments_and_dense_points(tmp_path,monk
     path=Path(experiment.path)
     coordinate,units=('distance','mm') if burner else ('time','ms')
     extra=f'''<dataGroup id="second"><property id="x" name="{coordinate}" units="{units}"/>
-    <property id="OH2" name="composition" units="ppm"><speciesLink preferredKey="OH"/></property>
+    <property id="OH2" name="composition" units="ppm" instrument="microGC"><speciesLink preferredKey="OH"/></property>
     <property id="H2" name="composition" units="percent"><speciesLink preferredKey="H2"/></property>'''
     # A second instrument/series, different grid, reversed order, repeated observations.
     locations=[7,2,2] if burner else [.8,.2,.2]
@@ -198,21 +198,62 @@ def test_profile_shares_species_grids_instruments_and_dense_points(tmp_path,monk
     monkeypatch.setattr(cls,'solve',solve)
     result=simulate_case(case,tmp_path/'simulation')
     assert result.status=='success',result.reason
-    assert len(calls)==(1 if burner else 2) # second CV integration is tolerance validation only
+    assert calls == [case.config['rtol']]
     from pyteck.respecth.evaluation import evaluate_results
     from pyteck.respecth.coverage import dataset_coverage
     from pyteck.respecth.reporting import render_figures
-    rows=evaluate_results([experiment],[result],cases=cases)['rows']
-    scored=[r for r in rows if r['role']=='scoring']
-    assert len(scored)==9 and all(r['predicted'] is not None for r in rows)
-    assert [r['scan_value'] for r in scored if r['property_id']=='OH2']==pytest.approx(np.array(locations)*.001)
-    assert dataset_coverage([experiment],cases,[result])[0]['覆盖率']==1
+    evaluation = evaluate_results([experiment], [result], cases=cases)
+    rows = evaluation['rows']
+    scored = [row for row in rows if row['role'] == 'scoring']
+    dense = [row for row in rows if row['role'] == 'plotting']
+    assert len(scored) == 9 and dense
+    assert len(rows) == len(scored) + len(dense)
+    assert all(row['status'] == 'success' and row['predicted'] is not None for row in rows)
+    first_locations = [0, 3, 8] if burner else [0, .1, 1]
+    for property_id, species, instrument, coordinates, measurements in (
+        ('x2', 'OH', 'FTIR', first_locations, [0, 1e-5, 2e-5]),
+        ('OH2', 'OH', 'microGC', locations, [1e-6] * 3),
+        ('H2', 'H2', '', locations, [.2] * 3),
+    ):
+        observations = sorted(
+            (row for row in scored if row['property_id'] == property_id),
+            key=lambda row: row['point_index'],
+        )
+        assert [row['point_index'] for row in observations] == [0, 1, 2]
+        assert [row['scan_value'] for row in observations] == pytest.approx(np.array(coordinates) * .001)
+        assert [row['experimental'] for row in observations] == pytest.approx(measurements)
+        assert {(row['species'], row['instrument']) for row in observations} == {(species, instrument)}
+        curve = next(c for c in evaluation['formal']['curves'] if c['property_id'] == property_id)
+        assert curve['selected_points'] == curve['successful_points'] == curve['original_points'] == 3
+        residuals = np.array([row['predicted'] for row in observations]) - measurements
+        assert curve['score'] == pytest.approx(np.mean(residuals**2) / max(measurements)**2)
+    assert dataset_coverage([experiment], cases, [result])[0]['覆盖率'] == 1
+    for row in dense:
+        assert row['point_index'] == -1
+        assert row['experimental'] is row['experimental_raw'] is row['residual'] is None
+        assert all(row['scan_value'] != observed['scan_value'] for observed in scored
+                   if row['series_id'] == observed['series_id'])
+    experimental_case = replace(case, targets=[t for t in case.targets if t['role'] == 'scoring'])
+    experimental_only = evaluate_results([experiment], [result], cases=[experimental_case])
+    assert evaluation['formal'] == experimental_only['formal']
+
     with h5py.File(result.history_path) as history:
-        axis='grid' if burner else 'time'
+        axis = history['grid' if burner else 'time'][:]
+        assert np.all(np.diff(axis) > 0)
+        assert json.loads(history.attrs['species_names']) == mechanism.species
+        assert result.predictions.keys() == {target['key'] for target in case.targets}
         for target in case.targets:
-            field='concentrations' if target['units'] in {'mol/m3','mol/cm3'} else 'mole_fractions'
-            expected=np.interp(target['coordinate'],history[axis][:],history[field][:,mechanism.species.index(target['species'])])
-            assert result.predictions[target['key']]==pytest.approx(expected)
+            coordinate = target['coordinate']
+            assert axis[0] <= coordinate <= axis[-1]
+            field = 'concentrations' if target['units'] in {'mol/m3', 'mol/cm3'} else 'mole_fractions'
+            values = history[field][:, mechanism.species.index(target['species'])]
+            if burner:
+                expected = np.interp(coordinate, axis, values)
+            else:
+                row = np.searchsorted(axis, coordinate)
+                assert axis[row] == pytest.approx(coordinate, rel=1e-12, abs=1e-15)
+                expected = values[row]
+            assert result.predictions[target['key']] == pytest.approx(expected)
     from pyteck.respecth.analysis_ui import diagnostic_candidates
     views,_,_=diagnostic_candidates([experiment],cases,[result])
     assert {v.condition.scan_value for v in views}=={t['coordinate'] for t in case.targets if t['role']=='scoring'}

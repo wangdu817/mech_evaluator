@@ -44,7 +44,7 @@ def export_analysis(report, directory):
         axes[1].barh(labels,[-r['destruction'] for r in rows],color='#e41a1c')
         axes[0].set_title('Formation'); axes[1].set_title('Destruction')
         for axis in axes:
-            axis.set_xlabel('Domain-integrated ROP (mol m$^{-3}$)' if rop.get('aggregation')=='domain_integral' else 'Chemical ROP (mol m$^{-3}$ s$^{-1}$)')
+            axis.set_xlabel('Domain-integrated ROP ('+rop['rate_unit']+')' if rop.get('aggregation')=='domain_integral' else 'Chemical ROP (mol m$^{-3}$ s$^{-1}$)')
         figures['rop']=figure
         profile=rop['profile']; selected=rop['profile_reaction_indices'][:5]
         figure,axis=plt.subplots(figsize=(10,5))
@@ -65,16 +65,18 @@ def export_analysis(report, directory):
             for spine in axis.spines.values(): spine.set_visible(True)
         figure.suptitle(f"{report['case']['mechanism']['id']} | {report['case']['id'][:12]} | T0={report['case']['condition']['temperature']:g} K")
         figure.tight_layout()
-        for extension in ('png','pdf','svg'):
+        for extension in ('png',):
             figure.savefig(directory/f'{name}.{extension}',dpi=300,bbox_inches='tight')
         plt.close(figure)
 
 
 def run_job(payload_path):
     payload_path=Path(payload_path).resolve(); directory=payload_path.parent
-    if not directory.is_relative_to(project_root()/'results/analysis'):
-        raise ValueError('Diagnostic jobs must stay in the project results/analysis directory')
+    from .project_storage import writable_analysis_directory
+    writable_analysis_directory(project_root(),directory)
     payload=json.loads(payload_path.read_text(encoding='utf-8'))
+    from .analysis_support import require_analysis_backend
+    require_analysis_backend(payload['case'])
     case=case_from_dict(payload['case']); result=result_from_dict(payload['result']); settings=payload['settings']
     cancel=directory/'CANCEL'
     from .analysis_cache import numeric_signature
@@ -85,10 +87,15 @@ def run_job(payload_path):
     try:
         # Re-prepare from original hashed inputs; reject changed chemistry or phase.
         inputs=case.mechanism.provenance['inputs']
-        if any(Path(p['path']).exists() and file_hash(p['path'])!=p['sha256'] for p in inputs.values()):
-            raise ValueError('Original mechanism input changed after this case was computed')
+        changed=[p['path'] for p in inputs.values()
+                 if Path(p['path']).exists() and file_hash(p['path'])!=p['sha256']]
+        source_mode=settings.get('mechanism_source','original')
+        if source_mode not in {'original','frozen'}:
+            raise ValueError('Unknown mechanism source selection')
+        if changed and source_mode!='frozen':
+            raise ValueError('原始机理输入已修改，请明确选择冻结机理后分析：'+'；'.join(changed))
         unavailable=[p['path'] for p in inputs.values() if not Path(p['path']).exists()]
-        if unavailable:
+        if unavailable or source_mode=='frozen':
             # Historical results retain a self-contained YAML. Verify its full
             # canonical resolved identity rather than require the moved source.
             gas=load_gas(case.mechanism.path,case.mechanism.phase)
@@ -100,7 +107,9 @@ def run_job(payload_path):
             if identity!=case.mechanism.sha256:
                 raise ValueError('Archived resolved YAML identity differs from the original simulation')
             fresh=case.mechanism
-            report['source_verification']={'mode':'archived self-contained YAML, canonical identity checked','unavailable_original_inputs':unavailable}
+            report['source_verification']={'mode':'archived self-contained YAML, canonical identity checked',
+                'unavailable_original_inputs':unavailable,'changed_original_inputs':changed,
+                'explicit_frozen_selection':source_mode=='frozen'}
         else:
             config={k:p['path'] for k,p in inputs.items()}
             config.update(id=case.mechanism.id,phase=case.mechanism.phase,
@@ -110,12 +119,23 @@ def run_job(payload_path):
                 raise ValueError('Resolved mechanism identity changed after this case was computed')
             report['source_verification']={'mode':'original inputs and resolved YAML identity checked'}
         report['prepared_input_sha256']=file_hash(fresh.path)
+        if case.config.get('backend') == 'chemkin':
+            from dataclasses import replace
+            from .backends.analysis import validate_native_inputs
+            validate_native_inputs(case)
+            fresh = replace(fresh, provenance={**fresh.provenance,
+                'backend_inputs': case.mechanism.provenance['backend_inputs']})
         case.mechanism=fresh
         if not settings.get('rop', True) and not settings.get('sensitivity'):
             raise ValueError('Select ROP, sensitivity, or both')
         if settings.get('rop', True):
-            progress(0,1,'Computing full-domain PFR ROP' if case.kind=='pfr' else 'Computing chemical ROP')
-            report['rop']=compute_rop(case,result,settings['species'],settings['row'],settings.get('top_n',15),cancel_file=cancel)
+            progress(0,1,'Computing chemical ROP')
+            rop_kwargs={'cancel_file':cancel}
+            if settings.get('rop_mode'):
+                rop_kwargs['rop_mode']=settings['rop_mode']
+            if settings.get('rop_coordinate') is not None:
+                rop_kwargs['rop_coordinate']=settings['rop_coordinate']
+            report['rop']=compute_rop(case,result,settings['species'],settings['row'],settings.get('top_n',15),**rop_kwargs)
         atomic_json(directory/'report.json',report)
         if settings.get('sensitivity'):
             def checkpoint(data):

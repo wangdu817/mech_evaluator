@@ -5,14 +5,19 @@ import pytest
 from pyteck.respecth.mechanism_intake import validate_mechanism_input
 
 
-def test_real_chemkin_conversion_and_source_preservation(tmp_path):
-    root = Path(__file__).resolve().parents[1]
+@pytest.mark.local_library
+def test_real_chemkin_conversion_and_source_preservation(tmp_path, local_library_file):
     from pyteck.respecth.models import file_hash
     from pyteck.respecth.cases import prepare_mechanism
-    source = root.parent/'mech'
-    entry = {'id':'third', 'path':str(source/'Mech25_47_v1_NH3_CH4_260324_MECH.inp'),
-        'thermo':str(source/'Mech25_47_v1_NH3_CH4_260324_THERM.dat'),
-        'transport':str(source/'Mech25_47_v1_NH3_CH4_260324_TRAN.dat'), 'species_map':{'Ar':'AR'}}
+
+    stem = "mech/Mech25_47_v1_NH3_CH4_260324"
+    entry = {
+        "id": "third",
+        "path": str(local_library_file(f"{stem}_MECH.inp")),
+        "thermo": str(local_library_file(f"{stem}_THERM.dat")),
+        "transport": str(local_library_file(f"{stem}_TRAN.dat")),
+        "species_map": {"Ar": "AR"},
+    }
     before = {key:file_hash(entry[key]) for key in ('path','thermo','transport')}
     mechanism, audit = validate_mechanism_input(entry, tmp_path)
     assert audit['status']=='success' and audit['species']==194 and audit['transport']

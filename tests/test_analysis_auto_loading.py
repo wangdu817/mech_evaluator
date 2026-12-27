@@ -50,19 +50,19 @@ def test_real_cache_automatically_restores_after_mode_switch():
     assert not at.exception
     sensitivity_directory=at.session_state['analysis_directory']
     assert sensitivity_directory
-    assert next(b for b in at.button if b.label=='分析选中工况').disabled
+    assert next(b for b in at.button if b.key=='analysis_start').disabled
     at.radio(key='analysis_mode').set_value('仅 ROP').run()
     assert not at.exception
     assert at.session_state['analysis_directory']!=sensitivity_directory
-    assert next(b for b in at.button if b.label=='分析选中工况').disabled
+    assert next(b for b in at.button if b.key=='analysis_start').disabled
     at.radio(key='analysis_mode').set_value('仅敏感性').run()
     assert not at.exception
     assert at.session_state['analysis_directory']==sensitivity_directory
-    assert next(b for b in at.button if b.label=='分析选中工况').disabled
+    assert next(b for b in at.button if b.key=='analysis_start').disabled
     at.radio(key='analysis_mode').set_value('敏感性与 ROP').run()
     assert not at.exception
     assert len(at.session_state['analysis_directories'])==2
-    assert next(b for b in at.button if b.label=='分析选中工况').disabled
+    assert next(b for b in at.button if b.key=='analysis_start').disabled
     at.radio(key='analysis_mode').set_value('仅敏感性').run()
     target_species=target['species']
     alternate=next(s for s in payload['case']['mechanism']['species'] if s!=target_species)
@@ -70,9 +70,9 @@ def test_real_cache_automatically_restores_after_mode_switch():
     assert not at.exception
     assert len(at.session_state['analysis_cache_plan'])==1
     assert at.session_state['analysis_directory']==sensitivity_directory
-    assert next(b for b in at.button if b.label=='分析选中工况').disabled
+    assert next(b for b in at.button if b.key=='analysis_start').disabled
     at.multiselect(key='analysis_species_multi').set_value([alternate]).run()
     assert not at.exception
     assert at.session_state['analysis_directory']==sensitivity_directory
-    assert next(b for b in at.button if b.label=='分析选中工况').disabled
+    assert next(b for b in at.button if b.key=='analysis_start').disabled
     assert all(path.read_bytes()==value for path,value in original.items())

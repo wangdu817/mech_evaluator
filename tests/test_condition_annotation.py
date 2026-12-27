@@ -3,7 +3,24 @@ from types import SimpleNamespace
 from dataclasses import replace
 import pytest
 from pyteck.respecth.reader import load_experiment
-from pyteck.respecth.reporting import condition_annotation
+from pyteck.respecth.reporting import condition_annotation, _macro_annotation
+
+
+@pytest.mark.parametrize('name', ['synthetic-ignition.xml', 'synthetic-jsr.xml'])
+def test_macro_annotation_preserves_derived_experiment_kind(name):
+    root = Path(__file__).resolve().parents[1]
+    experiment = load_experiment(root/'examples/respecth'/name)
+    original_conditions = experiment.groups[0].conditions
+    conditions = [replace(condition, pressure=202650.) for condition in original_conditions]
+    job = {'entries': [{'experiment': experiment, 'conditions': conditions, 'cases': []}],
+           'comparison_variable': 'pressure'}
+    text = _macro_annotation(job)
+    assert 'P = ' not in text
+    if experiment.kind == 'ignition':
+        assert 'T = ' not in text
+    else:
+        assert 'T = ' in text
+    assert experiment.groups[0].conditions is original_conditions
 
 
 def actual_inputs():

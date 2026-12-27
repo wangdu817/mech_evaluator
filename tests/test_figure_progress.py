@@ -33,8 +33,12 @@ def test_macro_progress_counts_figures_not_files_or_datasets(tmp_path):
     files=reporting.render_figures([load_experiment(p) for p in paths],{'cases':[],'results':[]},
         {'output':str(tmp_path),'formats':['png','svg'],'conditions':False,'macro_layout':'subplots'},
         progress=lambda *e:events.append(e))
-    assert len(files)==2 and events[-1][:2]==(1,1)
-    assert all(e[1]==1 for e in events)
+    import json
+    records=json.loads((tmp_path/'figure_sources.json').read_text(encoding='utf-8'))
+    # Compatible sets may share a figure. Progress still counts exported figures.
+    assert records and sum(len(record['sets']) for record in records)==len(paths)
+    assert len(files)==2*len(records) and events[-1][:2]==(len(records),len(records))
+    assert all(e[1]==len(records) for e in events)
     assert all(any(p.name in e[2] for e in events) for p in paths)
 
 
@@ -48,3 +52,15 @@ def test_export_failure_never_reports_completed(tmp_path):
                 progress=lambda *e:events.append(e))
     assert not any(e[0]==e[1] for e in events)
     reporting.plt.close('all')
+
+
+def test_default_export_generates_only_png(tmp_path):
+    figure, _ = reporting.plt.subplots()
+    try:
+        files=reporting._save_figure(figure,tmp_path,'single',{})
+    finally:
+        reporting.plt.close(figure)
+    assert [Path(p).suffix for p in files]==['.png']
+    assert (tmp_path/'single.png').is_file()
+    assert not (tmp_path/'single.pdf').exists()
+    assert not (tmp_path/'single.svg').exists()

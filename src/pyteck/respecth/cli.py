@@ -1,137 +1,278 @@
-"""Batch entrypoint and offline re-evaluation/plotting."""
+"""ReSpecTh batch entrypoint using the local workspace service."""
 import argparse
 from collections import Counter
-from pathlib import Path
+from contextlib import contextmanager, ExitStack
+from dataclasses import replace
 import json
-import yaml
-from pyteck.respecth.yaml_io import load_yaml
+from pathlib import Path
+import shutil
+import tempfile
 
+from .models import digest
 from .reader import discover_experiments, load_experiment
-from .runner import load_config, prepare_run, run_project, load_run
-from .evaluation import evaluate_results
-from .reporting import render_figures, export_results
-from .solvers import atomic_json
+from .runner import load_config, project_root
+from .workspace_entry import check_config, connect, open_result, result_ref, show_error, submit, wait_attempt, write
+from .yaml_io import load_yaml
 
 
-def main():
+def _parser():
     parser = argparse.ArgumentParser(prog="pyteck-respecth")
-    sub = parser.add_subparsers(dest="command", required=True)
-    inventory = sub.add_parser("inventory", help="Read experimental XML without simulation")
-    inventory.add_argument("root")
-    check = sub.add_parser("check", help="Prepare mechanisms and validate all cases")
-    check.add_argument("config")
-    run = sub.add_parser("run", help="Run/resume the selected batch")
-    run.add_argument("config")
-    run.add_argument('--retry-failed', action='store_true', help='Retry failed/cancelled cases; retain verified success caches')
-    run.add_argument('--force-rerun', action='store_true', help='Recalculate selected cases, bypassing local and historical caches')
-    run.add_argument('--discard-previous', action='store_true', help='With --force-rerun, delete all prior results in this output directory instead of backing them up')
-    redraw = sub.add_parser("redraw", help="Redraw from saved predictions without simulation")
-    redraw.add_argument("output")
-    redraw.add_argument("--figure-config")
-    score = sub.add_parser("score", help="Re-evaluate saved predictions")
-    score.add_argument("output")
-    score.add_argument("--scoring-config")
-    cancel = sub.add_parser("cancel", help="Request cancellation of an active run")
-    cancel.add_argument("output")
-    snapshot = sub.add_parser('snapshot', help='Read committed results while a batch continues running')
-    snapshot.add_argument('output')
-    compare = sub.add_parser("compare", help="Combine saved independent mechanism runs without simulation")
+    parser.add_argument("--workspace", type=Path, help="Certified local workspace (defaults to PYTECK_WORKSPACE)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    doctor = commands.add_parser("doctor", help="Probe the optional backend in isolation")
+    doctor.add_argument("backend", choices=["chemkin"])
+    doctor.add_argument("--version")
+    doctor.add_argument("--ansys-dir")
+    doctor.add_argument("--timeout", type=float, default=30)
+    commands.add_parser("inventory", help="Read experiment XML").add_argument("root")
+    for name in ("check", "run", "resume", "retry-failed", "recompute"):
+        command = commands.add_parser(name)
+        command.add_argument("config")
+        if name == "run":
+            for option in ("--retry-failed", "--force-rerun", "--discard-previous"):
+                command.add_argument(option, action="store_true", help=argparse.SUPPRESS)
+        if name in {"resume", "retry-failed"}:
+            command.add_argument("--run-id", required=True)
+            command.add_argument("--attempt-id", required=True)
+    for name in ("score", "redraw", "snapshot"):
+        command = commands.add_parser(name)
+        command.add_argument("output")
+        if name == "score":
+            command.add_argument("--scoring-config")
+        elif name == "redraw":
+            command.add_argument("--figure-config")
+    for name in ("cancel", "skip"):
+        command = commands.add_parser(name)
+        command.add_argument("--run-id", required=True)
+        command.add_argument("--attempt-id", required=True)
+        if name == "skip":
+            command.add_argument("--task-id", required=True)
+            command.add_argument("--case-id", required=True)
+    compare = commands.add_parser("compare")
     compare.add_argument("output")
     compare.add_argument("sources", nargs="+")
     compare.add_argument("--dataset-policy", choices=["intersection", "union"], default="intersection")
-    analysis = sub.add_parser('analyze', help='Analyze an existing verified case without changing its batch')
-    analysis.add_argument('output')
-    analysis.add_argument('--case', required=True, help='Full saved case ID')
-    analysis.add_argument('--species', help='ROP species; required unless --no-rop')
-    analysis.add_argument('--no-rop', action='store_true', help='Compute sensitivity only')
-    analysis.add_argument('--row', type=int, help='Stored history row; default ignition event or final state')
-    analysis.add_argument('--target', help='Existing observation key for sensitivity')
-    analysis.add_argument('--reactions', help='1-based comma-separated reaction numbers, or all')
-    analysis.add_argument('--temperature-proxy', action='store_true', help='Native temperature sensitivity for ignition at a fixed time')
-    analysis.add_argument('--time', type=float, help='Fixed proxy time in seconds, default original simulated ignition delay')
-    args = parser.parse_args()
-    if args.command == "inventory":
-        experiments = [load_experiment(p) for p in discover_experiments(args.root)]
-        print(json.dumps({"xml_count": len(experiments),
-            "points": sum(len(g.points) for e in experiments for g in e.groups),
-            "measurement_values": sum(len(s.y) for e in experiments for s in e.observations),
-            "types": dict(Counter(e.kind for e in experiments)),
-            "parse_issues": {e.path: e.issues for e in experiments if e.issues}}, ensure_ascii=False, indent=2))
-    elif args.command == 'snapshot':
-        from .live_snapshot import create_completed_snapshot
-        print(str(create_completed_snapshot(args.output)))
-    elif args.command == "check":
-        _, cases, notes = prepare_run(load_config(args.config))
-        invalid = [{"case": c.id, "issues": c.issues} for c in cases if c.issues]
-        print(json.dumps({"cases": len(cases), "blocked": len(invalid), "warnings": notes,
-                          "invalid_cases": invalid}, ensure_ascii=False, indent=2))
-        return 1 if invalid else 0
-    elif args.command == "run":
-        if args.discard_previous and not args.force_rerun: parser.error('--discard-previous requires --force-rerun')
-        config = load_config(args.config)
-        if args.retry_failed: config.retry_failed = True
-        manifest = run_project(config,
-                               lambda n, total, identity, status: print(f"{n}/{total} {identity[:12]} {status}", flush=True), force_rerun=args.force_rerun, discard_previous=args.discard_previous)
-        print(manifest["status"])
-        return 1 if any(r["status"] != "success" for r in manifest["results"]) else 0
-    elif args.command == "compare":
-        from .saved_runs import combine_saved_runs
-        manifest = combine_saved_runs(args.sources,args.output,args.dataset_policy)
-        print(json.dumps(manifest["saved_comparison"],ensure_ascii=False,indent=2))
-    elif args.command == "cancel":
-        directory = Path(args.output).resolve()
-        if not (directory / "run.lock").exists():
-            parser.error("No active run lock in this output directory")
-        (directory / "CANCEL").touch()
-    elif args.command == 'analyze':
-        import numpy as np
-        from dataclasses import asdict
-        from .analysis import history_coordinates, analysis_identity
-        from .analysis_job import run_job
-        from .gas_io import load_gas
-        from .runner import project_root
-        manifest, experiments, cases, results = load_run(args.output)
-        case = next((c for c in cases if c.id == args.case), None)
-        result = next((r for r in results if r.case_id == args.case), None)
-        if case is None or result is None:
-            parser.error('Selected case/result does not exist in this batch')
-        _, coordinates = history_coordinates(case,result)
-        row=args.row if args.row is not None else int(np.argmin(abs(coordinates-next(iter(result.predictions.values()))))) if case.kind=='ignition' else len(coordinates)-1
-        if not args.no_rop and not args.species: parser.error('ROP requires --species')
-        if args.no_rop and not (args.target or args.temperature_proxy): parser.error('--no-rop requires a sensitivity target')
-        settings={'rop':not args.no_rop,'species':args.species,'row':row,'top_n':15,'sensitivity':bool(args.target or args.temperature_proxy)}
-        if args.target or args.temperature_proxy:
-            if not args.reactions: parser.error('Sensitivity requires --reactions')
-            gas=load_gas(case.mechanism.path,case.mechanism.phase)
-            settings.update(target_key=args.target,reaction_indices=list(range(gas.n_reactions)) if args.reactions=='all' else [int(v)-1 for v in args.reactions.split(',')],delta=.01,zero_floor=1e-20)
-            if args.temperature_proxy:
-                settings.update(target_key='temperature_at_fixed_time',reference_time=args.time or next(iter(result.predictions.values())))
-        directory=project_root()/'results/analysis'/analysis_identity(case,result,settings)
-        directory.mkdir(parents=True,exist_ok=True)
-        path=directory/'report.json'
-        if path.exists() and json.loads(path.read_text(encoding='utf-8')).get('status')=='completed':
-            print(str(directory)); return 0
-        (directory/'CANCEL').unlink(missing_ok=True)
-        atomic_json(directory/'job.json',{'case':asdict(case),'result':asdict(result),'settings':settings,'source_run':str(Path(args.output).resolve())})
-        report=run_job(directory/'job.json')
-        print(json.dumps({'status':report['status'],'output':str(directory),'reason':report.get('reason')},ensure_ascii=False))
-        return 0 if report['status']=='completed' else 1
-    else:
-        manifest, experiments, cases, results = load_run(args.output)
-        if args.command == "redraw":
-            options = (load_yaml(Path(args.figure_config).read_text(encoding="utf-8"))
-                       if args.figure_config else manifest["config"].get("figure", {}))
-            paths = render_figures(experiments, {"cases": cases, "results": results},
-                                   {**options, "output": str(Path(args.output) / "figures")})
-            print(json.dumps(paths, ensure_ascii=False))
+    result = commands.add_parser("result").add_subparsers(dest="action", required=True)
+    for action in ("inspect", "import", "export"):
+        entry = result.add_parser(action)
+        entry.add_argument("source", type=Path)
+        if action == "export":
+            entry.add_argument("destination", type=Path)
+            entry.add_argument("--completeness", choices=["complete", "lightweight", "partial"], default="complete")
+            entry.add_argument("--charts-only", action="store_true")
+    project = commands.add_parser("project").add_subparsers(dest="action", required=True)
+    export_project = project.add_parser("export")
+    export_project.add_argument("project_id")
+    export_project.add_argument("destination", type=Path)
+    export_project.add_argument("--mode", choices=["inputs_and_simulations_only", "with_selected_batches",
+                                                   "with_all_saved_batches"], default="inputs_and_simulations_only")
+    export_project.add_argument("--selected", action="append", default=[])
+    import_project = project.add_parser("import")
+    import_project.add_argument("source", type=Path)
+    import_project.add_argument("--name", required=True)
+    analysis = commands.add_parser("analyze", help="Legacy analysis write path is disabled")
+    analysis.add_argument("output")
+    analysis.add_argument("--case")
+    analysis.add_argument("--species")
+    analysis.add_argument("--no-rop", action="store_true")
+    analysis.add_argument("--row", type=int)
+    analysis.add_argument("--target")
+    analysis.add_argument("--reactions")
+    analysis.add_argument("--temperature-proxy", action="store_true")
+    analysis.add_argument("--time", type=float)
+    return parser
+
+
+def _print(data):
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _run(client, args):
+    config = load_config(args.config)
+    # Stable within a workspace without exposing the configuration's host path.
+    simulation_id = digest(["cli", config.output])
+    operation = {"check": "start", "run": "start", "retry-failed": "retry_failed"}.get(
+        args.command, args.command)
+    source = ({"run_id": args.run_id, "attempt_id": args.attempt_id}
+              if operation in {"resume", "retry_failed"} else None)
+    if config.retry_failed and operation != "retry_failed":
+        raise ValueError("Use the retry-failed subcommand with a source run and attempt")
+    if config.retry_failed:
+        config = replace(config, retry_failed=False)
+    plan = check_config(client, config, simulation_id=simulation_id, operation=operation, source_ref=source)
+    if args.command == "check":
+        _print(plan)
+        return int(bool(plan["totals"]["B"]))
+    receipt = submit(client, plan, source_ref=source)
+    _print(receipt)
+    latest = wait_attempt(client, receipt)
+    _print(latest)
+    if latest["phase"] != "completed" or latest["indeterminate"]:
+        return 1
+    marker = client.identity.path / latest["output_ref"] / "manifest.json"
+    manifest = json.loads(marker.read_text(encoding="utf-8"))
+    return int(any(result["status"] != "success" for result in manifest["results"]))
+
+
+@contextmanager
+def _exchange(client):
+    """Use a short, one-time inbox for an explicitly selected local artifact."""
+    from .project_archive import _check_ancestors
+
+    exchange = client.identity.path / "exchange"
+    exchange.mkdir(exist_ok=True)
+    _check_ancestors(exchange)
+    with tempfile.TemporaryDirectory(prefix="st-", dir=exchange) as temporary:
+        yield Path(temporary)
+
+
+def _transfer(source, destination):
+    from .project_archive import _check_ancestors, _regular
+
+    source, destination = Path(source).absolute(), Path(destination).absolute()
+    _check_ancestors(source.parent)
+    _check_ancestors(destination.parent)
+    _regular(source)
+    if source.stat().st_size > 65 * 1024 ** 3:
+        raise ValueError("Archive exceeds the transfer limit")
+    with source.open("rb") as original, destination.open("xb") as copy:
+        try:
+            shutil.copyfileobj(original, copy, 1024 * 1024)
+        except BaseException:
+            copy.close()
+            destination.unlink(missing_ok=True)
+            raise
+
+
+@contextmanager
+def _open_selection(client, source, *, importing=False):
+    from .result_package import is_package, ResultPackageError, validated_result
+    from .project_archive import _check_ancestors, _regular
+    from .workspace_access import relative_ref
+
+    source = Path(source).absolute()
+    root = client.identity.path
+    if source.resolve().is_relative_to(root) and not importing:
+        if is_package(source):
+            _check_ancestors(source.parent)
+            _regular(source, directory=source.is_dir())
+        yield open_result(client, source)
+        return
+    if not is_package(source):
+        raise ValueError("External result sources must be a .ptresult.zip or a standalone package directory")
+    with _exchange(client) as exchange:
+        if source.is_dir():
+            with validated_result(source, exchange) as (stage, head):
+                if stage is None:
+                    raise ResultPackageError(head)
+                staging = exchange / "result.ptresult"
+                shutil.copytree(stage, staging)
         else:
-            options = (load_yaml(Path(args.scoring_config).read_text(encoding="utf-8"))
-                       if args.scoring_config else manifest["config"].get("scoring", {}))
-            evaluation = evaluate_results(experiments, results, options, cases)
-            atomic_json(Path(args.output) / "evaluation.json", evaluation)
-            export_results({"output": args.output, "evaluation": evaluation, "cases": cases})
-            print(json.dumps(evaluation["formal"]["mechanisms"], ensure_ascii=False, indent=2))
-    return 0
+            staging = exchange / "result.ptresult.zip"
+            _transfer(source, staging)
+        selected = write(client, "resource.register",
+                         payload={"relative": relative_ref(root, staging), "purpose": "result"})
+        yield write(client, "result.import" if importing else "result.open",
+                    payload={"resource_ref": selected["resource_ref"]})
+
+
+def _project_archive(client, args):
+    from .workspace_access import relative_ref
+
+    root = client.identity.path
+    with _exchange(client) as exchange:
+        stored = exchange / "project.ptproj.zip"
+        archive_ref = relative_ref(root, stored)
+        if args.action == "import":
+            _transfer(args.source, stored)
+            return write(client, "archive.import", payload={"archive": archive_ref, "name": args.name})
+        project = client.open_project(args.project_id)
+        response = write(client, "archive.export", project_id=args.project_id, expected_revision=project["revision"],
+                         payload={"archive": archive_ref, "mode": args.mode, "selected": args.selected})
+        _transfer(stored, args.destination)
+        return {**response, "archive": str(args.destination.absolute())}
+
+
+def main(argv=None):
+    parser = _parser()
+    args = parser.parse_args(argv)
+    command = args.command
+    if command == "doctor":
+        from .backends.environment import doctor
+
+        try:
+            data = doctor({key: value for key, value in
+                           (("version", args.version), ("ansys_dir", args.ansys_dir))
+                           if value is not None}, timeout=args.timeout)
+        except ValueError as error:
+            data = {"available": False, "reason_code": "invalid_config", "reason": str(error)}
+        _print(data)
+        return int(not data.get("available"))
+    if command == "inventory":
+        experiments = [load_experiment(path) for path in discover_experiments(args.root)]
+        _print({"xml_count": len(experiments),
+                "points": sum(len(group.points) for exp in experiments for group in exp.groups),
+                "measurement_values": sum(len(series.y) for exp in experiments for series in exp.observations),
+                "types": dict(Counter(exp.kind for exp in experiments)),
+                "parse_issues": {exp.path: exp.issues for exp in experiments if exp.issues}})
+        return 0
+    if command == "analyze":
+        parser.error("Legacy analysis writes are disabled. Controlled stored-history analysis requires T08.")
+    if command == "run" and (args.retry_failed or args.force_rerun or args.discard_previous):
+        parser.error("Use resume, retry-failed or recompute. In-place discard is disabled.")
+    from .result_package import ResultPackageError, export_result, inspect_result, is_package
+    try:
+        if command == "result" and args.action == "inspect":
+            response = inspect_result(args.source)
+            _print(response)
+            return int(response["status"] != "ready")
+        if command == "result" and args.action == "export":
+            if not is_package(args.source) and not args.source.resolve().is_relative_to((args.workspace or project_root()).resolve()):
+                raise ValueError("Native result exports must originate inside the selected workspace")
+            response = export_result(args.source, args.destination, completeness=args.completeness, charts_only=args.charts_only)
+            _print(response)
+            return int(response["status"] != "ready")
+        client = connect(args.workspace or project_root(), start=command not in {"cancel", "skip"})
+        if command in {"check", "run", "resume", "retry-failed", "recompute"}:
+            return _run(client, args)
+        if command in {"cancel", "skip"}:
+            details = {"task_id": args.task_id, "case_id": args.case_id} if command == "skip" else {}
+            response = write(client, f"attempt.{command}", run_id=args.run_id, attempt_id=args.attempt_id,
+                             payload=details)
+        elif command == "project":
+            response = _project_archive(client, args)
+        elif command == "result":
+            with _open_selection(client, args.source, importing=True) as response:
+                pass
+        elif command == "compare":
+            from .workspace_access import relative_ref
+
+            with ExitStack() as selected:
+                opened = [selected.enter_context(_open_selection(client, path)) for path in args.sources]
+                for head in opened:
+                    if head.get("status") == "quarantined":
+                        raise ResultPackageError(head)
+                response = write(client, "result.combine", payload={
+                    "sources": [result_ref(head) for head in opened],
+                    "output": relative_ref(client.identity.path, args.output), "dataset_policy": args.dataset_policy})
+        else:
+            with _open_selection(client, args.output) as response:
+                if response.get("status") == "quarantined":
+                    raise ResultPackageError(response)
+                if command != "snapshot":
+                    config = args.figure_config if command == "redraw" else args.scoring_config
+                    options = load_yaml(Path(config).read_text(encoding="utf-8")) if config else None
+                    response = write(client, f"result.{command}",
+                                     payload={**result_ref(response), "options": options})
+        _print(response)
+        return int(response.get("status") in {"quarantined", "degraded"})
+    except ResultPackageError as error:
+        _print({"error": {"code": "result_unavailable", "capability": error.capability,
+                          "reason": str(error)}, "result": error.head})
+        return 1
+    except (OSError, ValueError, RuntimeError) as error:
+        _print(show_error(error))
+        return 1
 
 
 if __name__ == "__main__":

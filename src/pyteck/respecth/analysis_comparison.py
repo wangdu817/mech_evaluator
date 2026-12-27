@@ -132,7 +132,7 @@ def export_comparison(reports, directory, mode, species, quantity='X', rop_metri
     series,omitted=comparison_series(reports,mode,species,quantity,rop_metric)
     figure,rows=comparison_figure(series,limit,columns)
     try:
-        for suffix in ['png','pdf','svg']:
+        for suffix in ['png']:
             figure.savefig(directory/f'comparison.{suffix}',dpi=300,bbox_inches='tight')
     finally: plt.close(figure)
     with (directory/'comparison.csv').open('w',encoding='utf-8-sig',newline='') as stream:

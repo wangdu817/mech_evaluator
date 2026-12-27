@@ -1,9 +1,13 @@
 """Strict E/D, new NRMSE metrics, and coverage-aware rankings."""
 from __future__ import annotations
 from collections import Counter, defaultdict
+from dataclasses import asdict
 
 import numpy as np
 from .units import from_si
+from .backend_identity import ignition_criterion, model_instance, observed_backend
+from .models import digest
+from .recovery import result_quality
 
 from ..eval_model import estimate_std_dev
 
@@ -25,6 +29,19 @@ def comparison_rows(experiments, cases, results):
     rows = []
     for case in cases:
         result = result_map.get(case.id)
+        instance_id, model = model_instance(case, result)
+        quality = result_quality(asdict(result), case) if result is not None else {
+            "solve_completed": False, "history_level": "unknown", "history_integrity": "unavailable",
+            "numerical_verification": "not_run", "history_reason": ""}
+        actual_backend = observed_backend(result.metadata) if result else {}
+        criterion = model["ignition_criterion"]
+        configured = case.config.get("ignition_type", {})
+        substitution = case.config.get("ignition_substitution", {})
+        original_criterion = substitution.get("original", configured)
+        mismatch = bool(criterion and original_criterion and criterion != ignition_criterion(original_criterion))
+        substitution_reason = substitution.get("reason", "")
+        if mismatch and not substitution_reason:
+            substitution_reason = "Actual criterion differs from the recorded original; no reason was recorded"
         for target in case.targets:
             series = series_map[target.get('series_id', target["key"])]
             role = target.get('role', case.role)
@@ -38,22 +55,41 @@ def comparison_rows(experiments, cases, results):
                     series.x[index] if index is not None else target.get('coordinate', case.condition.scan_value))
                 status = result.status if result else "cancelled"
                 reason = result.reason if result else "Not computed"
-                if status == "success" and result.validation.get("passed") is not True:
-                    status, reason = "unverified", "Result lacks a passed numerical verification record"
+                if status == "success" and quality["numerical_verification"] in {"failed", "unknown"}:
+                    status, reason = "unverified", "Independent numerical verification did not pass"
                 if status == "success" and (predicted is None or not np.isfinite(predicted)
                         or (series.quantity in {"ignition delay", "laminar burning velocity"} and predicted <= 0)):
                     status, reason = "solver_failed", "Missing, nonfinite or invalid positive prediction"
-                rows.append({"experiment_id": case.experiment_id, "group_id": target["group_id"],
-                    "ignition_target_original": case.config.get('ignition_substitution', {}).get('original', case.config.get('ignition_type', {})).get('target', ''),
-                    "ignition_type_original": case.config.get('ignition_substitution', {}).get('original', case.config.get('ignition_type', {})).get('type', ''),
-                    "ignition_target_used": case.config.get('ignition_type', {}).get('target', ''),
-                    "ignition_type_used": case.config.get('ignition_type', {}).get('type', ''),
-                    "ignition_substituted": bool(case.config.get('ignition_substitution')),
-                    "ignition_substitution_reason": case.config.get('ignition_substitution', {}).get('reason', ''),
+                observable = ("temperature_at_fixed_time" if target["key"] == "temperature_at_fixed_time"
+                              else series.quantity)
+                if observable == "temperature_at_fixed_time":
+                    role = "diagnostic"
+                ranking_reason = reason
+                if status == "success":
+                    if quality["history_integrity"] not in {"complete", "legacy_complete"}:
+                        ranking_reason = quality["history_reason"]
+                    elif not actual_backend:
+                        ranking_reason = "Actual backend version was not recorded"
+                    elif case.kind == "ignition" and not all(criterion.get(key) for key in ("target", "type")):
+                        ranking_reason = "Actual ignition criterion was not recorded"
+                    elif mismatch and not substitution.get("reason"):
+                        ranking_reason = substitution_reason
+                ranking_status = "unverified" if status == "success" and ranking_reason else status
+                rows.append({**quality, "ranking_status": ranking_status, "ranking_reason": ranking_reason,
+                    "model_instance_id": instance_id, "backend": model["backend"],
+                    "backend_versions": model["versions"], "ignition_criterion": criterion,
+                    "observable_identity": observable,
+                    "experiment_id": case.experiment_id, "group_id": target["group_id"],
+                    "ignition_target_original": original_criterion.get("target", ""),
+                    "ignition_type_original": original_criterion.get("type", ""),
+                    "ignition_target_used": criterion.get("target", ""),
+                    "ignition_type_used": criterion.get("type", ""),
+                    "ignition_substituted": bool(substitution) or mismatch,
+                    "ignition_substitution_reason": substitution_reason,
                     "profile_model": case.config.get('profile_model', ''),
                     "series_id": series.id, "property_id": series.property_id,
                     "point_index": point, "mechanism": case.mechanism.id, "case_id": case.id,
-                    "kind": case.kind, "role": role, "quantity": series.quantity,
+                    "kind": case.kind, "role": role, "quantity": observable,
                     "species": series.species, "instrument": series.instrument,
                     "units": series.units, "source_type": series.source_type,
                     "scan_name": series.scan_name, "scan_value": coordinate,
@@ -68,7 +104,7 @@ def comparison_rows(experiments, cases, results):
 def _score_curve(series, rows, config):
     successful = [r for r in rows if r["status"] == "success" and r["predicted"] is not None]
     if not successful:
-        return {"score": None, "reason": "No verified predictions"}
+        return {"score": None, "reason": "No eligible predictions"}
     y = np.array([r["experimental"] for r in successful])
     prediction = np.array([r["predicted"] for r in successful])
     if not np.all(np.isfinite(y)) or not np.all(np.isfinite(prediction)):
@@ -85,7 +121,7 @@ def _score_curve(series, rows, config):
             return {"score": float(np.mean(residual**2)), "E": float(np.mean(residual**2)),
                     "D": float(np.mean(residual)), "empirical_log_scale": scale,
                     "RMSE_SI": rmse, "definition_substituted": any(r.get('ignition_substituted') for r in successful),
-                    "method": "PyTeCK E/D; max dT/dt surrogate" if any(r.get('ignition_substituted') for r in successful) else "PyTeCK E/D"}
+                    "method": "PyTeCK E/D (substituted ignition criterion)" if any(r.get('ignition_substituted') for r in successful) else "PyTeCK E/D"}
         except (ValueError, TypeError) as exc:
             return {"score": None, "reason": f"Empirical scale estimation failed: {exc}"}
     scale = max(abs(v) for v in series.y)
@@ -109,25 +145,39 @@ def evaluate_results(experiments, results, scoring_config=None, cases=None):
         raise ValueError("cases are required to preserve result/measurement identities")
     rows = comparison_rows(experiments, cases, results)
     scoring_rows = [r for r in rows if r["role"] == "scoring"]
-    grouped = defaultdict(list)
-    for row in scoring_rows:
-        grouped[(row["mechanism"], row["series_id"])].append(row)
-    mechanisms = sorted({c.mechanism.id for c in cases})
-    required = {(r["experiment_id"], r["series_id"], r["point_index"]) for r in scoring_rows}
-    covered = {m: {(r["experiment_id"], r["series_id"], r["point_index"]) for r in scoring_rows
-                   if r["mechanism"] == m and r["status"] == "success"} for m in mechanisms}
-    common = set.intersection(*(covered[m] for m in mechanisms)) if mechanisms else set()
     series_map = {s.id: (e, s) for e in experiments for s in e.observations}
 
-    def aggregate(use_common):
+    def observation(row):
+        return row["experiment_id"], row["series_id"], row["point_index"]
+
+    def board_key(row):
+        return digest([row["backend"], row["backend_versions"], row["ignition_criterion"]])
+
+    def aggregate(records, common_points=None):
+        use_common = common_points is not None
+        grouped, instances, covered = defaultdict(list), {}, defaultdict(set)
+        duplicate = set()
+        seen = set()
+        required = {observation(row) for row in records}
+        for row in records:
+            instance = row["model_instance_id"]
+            instances[instance] = {key: row[key] for key in ("mechanism", "model_instance_id",
+                "backend", "backend_versions", "ignition_criterion")}
+            identity = (instance, observation(row))
+            if identity in seen:
+                duplicate.add(instance)
+            seen.add(identity)
+            if row["ranking_status"] == "success":
+                covered[instance].add(observation(row))
+            grouped[(instance, row["series_id"])].append({**row, "status": row["ranking_status"]})
+        mechanisms = sorted(instances)
         curves, type_values = [], defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
         missing_scales = defaultdict(bool)
         for (mechanism, series_id), records in grouped.items():
             experiment, series = series_map[series_id]
-            selected = ([r for r in records if (r["experiment_id"], r["series_id"], r["point_index"]) in common]
-                        if use_common else records)
+            selected = ([r for r in records if observation(r) in common_points] if use_common else records)
             metric = _score_curve(series, selected, config)
-            record = {"mechanism": mechanism, "experiment_id": experiment.id,
+            record = {**instances[mechanism], "experiment_id": experiment.id,
                       "kind": experiment.kind, "series_id": series_id, "species": series.species,
                       "instrument": series.instrument, "property_id": series.property_id,
                       "group_id": series.group_id, "label": series.label,
@@ -165,24 +215,55 @@ def evaluate_results(experiments, results, scoring_config=None, cases=None):
                         if denominator else None)
             coverage = len(covered[mechanism])/len(required) if required else 0
             eligible = (bool(required) and covered[mechanism] == required and not missing_scales[mechanism]
-                        and combined is not None)
-            local_eligible = bool(common) and not missing_scales[mechanism] and combined is not None
-            totals.append({"mechanism": mechanism, "coverage": coverage,
+                        and mechanism not in duplicate and combined is not None)
+            local_eligible = bool(common_points) and not missing_scales[mechanism] and mechanism not in duplicate and combined is not None
+            totals.append({**instances[mechanism], "coverage": coverage,
                            "eligible": local_eligible if use_common else eligible,
                            "score": combined, "type_contributions": contributions, "weights": weights,
                            "label": "扩展组合指标",
                            "species_weights": config.get("species_weights", {}),
                            "experiment_weights": config.get("experiment_weights", {}),
-                           "status_counts": dict(Counter(r["status"] for r in scoring_rows if r["mechanism"] == mechanism))})
+                           "status_counts": dict(Counter(row["status"] for (instance, _), group in grouped.items()
+                                                          if instance == mechanism for row in group))})
         ranking = sorted((r for r in totals if r["eligible"]), key=lambda r: r["score"])
         for i, entry in enumerate(ranking, 1):
             entry["rank"] = i
-        return {"curves": curves, "mechanisms": totals, "ranking": ranking}
+        return {"curves": curves, "mechanisms": totals, "ranking": ranking,
+                "required_observations": [list(point) for point in sorted(required)]}
 
-    formal = aggregate(False)
-    local = aggregate(True)
-    return {"rows": rows, "formal": formal, "common_success": local,
-            "common_points": len(common), "excluded_points": len(required-common),
+    partitions, successful, substitutions = defaultdict(list), defaultdict(set), defaultdict(set)
+    for row in scoring_rows:
+        partitions[board_key(row)].append(row)
+        points = successful[row["model_instance_id"]]
+        if row["ranking_status"] == "success":
+            points.add(observation(row))
+        if row["ignition_substituted"]:
+            key = (row["model_instance_id"], row["mechanism"], row["ignition_target_original"],
+                   row["ignition_type_original"], row["ignition_target_used"], row["ignition_type_used"],
+                   row["ignition_substitution_reason"])
+            substitutions[key].add(observation(row))
+    boards = []
+    for identity, records in sorted(partitions.items()):
+        first = records[0]
+        boards.append({"board_id": identity, **{key: first[key] for key in
+            ("backend", "backend_versions", "ignition_criterion")}, **aggregate(records)})
+    formal = {"boards": boards, "curves": [], "mechanisms": [],
+              "ranking": boards[0]["ranking"] if len(boards) == 1 else []}
+    for board in boards:
+        for name in ("curves", "mechanisms"):
+            formal[name].extend({"board_id": board["board_id"], **row} for row in board[name])
+    common = set.intersection(*successful.values()) if successful else set()
+    required = {observation(row) for row in scoring_rows}
+    local = {"purpose": "diagnostic", **aggregate(scoring_rows, common)}
+    return {"rules_version": 2, "rows": rows, "formal": formal, "common_success": local,
+            "common_points": len(common), "excluded_points": len(required - common),
             "common_set": [list(v) for v in sorted(common)],
+            "criterion_substitutions": [{"model_instance_id": identity, "mechanism": mechanism,
+                "original": {"target": original, "type": original_type},
+                "actual": {"target": actual, "type": actual_type}, "reason": reason,
+                "affected_points": len(points)}
+                for (identity, mechanism, original, original_type, actual, actual_type, reason), points
+                in sorted(substitutions.items())],
             "notes": ["Empirical log scale is not measured uncertainty",
-                      "Cross-type combination is a new extension indicator, not original PyTeCK E"]}
+                      "Common-observation scores are diagnostic",
+                      "Cross-type combination is an extension indicator"]}

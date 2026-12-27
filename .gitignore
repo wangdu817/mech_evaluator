@@ -96,3 +96,18 @@ examples/respecth/single-ncho-reused.yaml
 .env
 .env.*
 !.env.example
+sessions/
+projects/
+.pyteck/
+verification-runs/
+.work-tests/
+
+# Historical / temporary test and desktop build directories
+.t0*/
+.t1*/
+.tmp-workload/
+desktop/gate/target/
+desktop/gate/src-tauri/target/
+desktop/gate/node_modules/
+desktop/gate/dist/
+desktop/gate/.cargo/

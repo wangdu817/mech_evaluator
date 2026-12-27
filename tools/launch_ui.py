@@ -1,4 +1,4 @@
-"""Double-click launcher: detach local Streamlit and reuse this project's service."""
+"""Discover the controlled workspace and launch its loopback client."""
 from pathlib import Path
 import argparse
 import datetime
@@ -9,7 +9,7 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.request
+from http.client import HTTPConnection, HTTPException
 import webbrowser
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -54,7 +54,7 @@ def restart_blockers(pid):
     return reasons
 
 
-def project_service(port):
+def project_service(port, workspace=None):
     import psutil
     for connection in psutil.net_connections(kind='tcp'):
         if connection.status!='LISTEN' or connection.laddr.port!=port or not connection.pid:continue
@@ -65,7 +65,13 @@ def project_service(port):
             index=arguments.index('run')
             target=Path(arguments[index+1])
             if not target.is_absolute():target=Path(process.cwd())/target
-            if target.resolve()==APP.resolve():return connection.pid
+            if target.resolve() != APP.resolve():
+                continue
+            if workspace is not None:
+                env = process.environ()
+                if env.get("PYTECK_L2_UI") != "1" or env.get("PYTECK_WORKSPACE") != str(workspace):
+                    continue
+            return connection.pid
         except (psutil.Error,IndexError,OSError):continue
     return None
 
@@ -77,71 +83,67 @@ def free_port(port):
 
 
 def healthy(port):
+    connection = HTTPConnection("127.0.0.1", port, timeout=1)
     try:
-        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(f'http://127.0.0.1:{port}/_stcore/health',timeout=1) as response:
-            return response.status==200 and response.read().strip()==b'ok'
-    except OSError:return False
+        connection.request("GET", "/_stcore/health")
+        response = connection.getresponse()
+        return response.status == 200 and response.read(16).strip() == b"ok"
+    except (OSError, HTTPException):
+        return False
+    finally:
+        connection.close()
 
 
-def launch(port=8502,no_browser=False):
-    if not APP.is_file():raise RuntimeError(f'找不到界面文件：{APP}')
-    ports=list(dict.fromkeys([port,8502,8503,8501,*range(port,min(port+10,65536))]))
-    for candidate in ports:
-        pid=project_service(candidate)
-        if pid:
-            if service_needs_reload(pid):
-                blockers=restart_blockers(pid)
-                if not blockers:
-                    import psutil
-                    print('检测到程序代码更新，正在重启空闲服务以加载新版本…')
-                    process=psutil.Process(pid)
-                    workspace=process.environ().get('PYTECK_WORKSPACE')
-                    if workspace: os.environ['PYTECK_WORKSPACE']=workspace
-                    process.terminate();process.wait(timeout=15)
-                    continue
-                print('检测到代码更新，当前任务保留；任务结束后再次一键启动以更新：'+'；'.join(blockers))
-            url=f'http://127.0.0.1:{candidate}/'
-            print(f'界面已运行，复用现有服务（PID {pid}）：{url}')
-            if not no_browser:webbrowser.open(url)
-            return {'pid':pid,'port':candidate,'url':url,'reused':True}
-    selected=next((p for p in ports if free_port(p)),None)
-    if selected is None:raise RuntimeError('可选端口均被占用，请使用 start.ps1 -Port 指定其他端口。')
-    runtime=ROOT/'results/runtime';runtime.mkdir(parents=True,exist_ok=True)
-    stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    log=runtime/f'streamlit-{stamp}.log'
-    arguments=[sys.executable,'-m','streamlit','run',str(APP),'--server.address','127.0.0.1',
-               '--server.port',str(selected),'--server.headless','true','--server.fileWatcherType','none',
-               '--browser.gatherUsageStats','false']
-    flags=(subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP) if os.name=='nt' else 0
-    with log.open('wb') as stream:
-        process=subprocess.Popen(arguments,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=stream,
-                                 stderr=subprocess.STDOUT,creationflags=flags,start_new_session=os.name!='nt')
-    deadline=time.monotonic()+45
-    while time.monotonic()<deadline:
-        if process.poll() is not None:raise RuntimeError(f'启动失败，请查看日志：{log}')
-        listener=project_service(selected)
-        if healthy(selected) and listener:
-            import psutil
-            owned={process.pid,*[p.pid for p in psutil.Process(process.pid).children(recursive=True)]}
-            if listener in owned:break
-        time.sleep(.5)
-    else:
-        # Keep a slow-starting service alive; never terminate a computation.
-        raise RuntimeError(f'服务启动尚未就绪（PID {process.pid}），请稍后访问 http://127.0.0.1:{selected}/；日志：{log}')
-    state={'pid':listener,'launcher_child_pid':process.pid,'port':selected,'url':f'http://127.0.0.1:{selected}/','log':str(log),'reused':False,
-           'source_revision':source_revision(),'source_directory':str(SOURCE),'python':sys.executable}
-    (runtime/'server.json').write_text(json.dumps(state,ensure_ascii=False,indent=2),encoding='utf-8')
-    print(f"启动成功：{state['url']}")
-    print('程序在后台运行；关闭启动窗口不会停止计算。')
-    print(f'本次服务日志：{log}')
-    if not no_browser:webbrowser.open(state['url'])
-    return state
+def launch(port=8502, no_browser=False, *, workspace=None):
+    from pyteck.respecth.workspace_entry import connect
+    from pyteck.respecth.workspace_identity import _private_directory
+
+    if not APP.is_file():
+        raise RuntimeError(f"找不到界面文件：{APP}")
+    selected = workspace or os.environ.get("PYTECK_WORKSPACE")
+    if not selected:
+        raise ValueError("请通过 --workspace 或 PYTECK_WORKSPACE 选择受控本地工作区。")
+    client = connect(selected, start=True)
+    root = client.identity.path
+    if port < 1024 or port > 65535:
+        raise ValueError("Invalid loopback port")
+    listener = project_service(port, root)
+    url = f"http://127.0.0.1:{port}/"
+    if listener and healthy(port):
+        if not no_browser:
+            webbrowser.open(url)
+        return {"pid": listener, "port": port, "url": url, "reused": True}
+    if not free_port(port):
+        raise RuntimeError("该回环端口正在使用，请指定其他前端端口。")
+    runtime = _private_directory(client.identity.runtime / "streamlit")
+    log = runtime / (client.identity.key + "-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".log")
+    arguments = [sys.executable, "-B", "-m", "streamlit", "run", str(APP), "--server.address", "127.0.0.1",
+                 "--server.port", str(port), "--server.headless", "true", "--server.fileWatcherType", "none",
+                 "--browser.gatherUsageStats", "false"]
+    flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else 0
+    environment = {**os.environ, "PYTECK_WORKSPACE": str(root), "PYTECK_L2_UI": "1"}
+    with log.open("xb") as stream:
+        process = subprocess.Popen(arguments, cwd=ROOT, env=environment, stdin=subprocess.DEVNULL,
+                                   stdout=stream, stderr=subprocess.STDOUT, creationflags=flags,
+                                   start_new_session=os.name != "nt")
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"启动失败，请查看日志：{log}")
+        listener = project_service(port, root)
+        if listener == process.pid and healthy(port):
+            print(f"启动成功：{url}")
+            if not no_browser:
+                webbrowser.open(url)
+            return {"pid": listener, "port": port, "url": url, "log": str(log), "reused": False}
+        time.sleep(.25)
+    raise RuntimeError(f"前端尚未就绪；日志：{log}")
 
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=8502)
+    parser.add_argument('--workspace',type=Path)
     parser.add_argument('--no-browser',action='store_true')
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args()
@@ -154,7 +156,7 @@ def main():
             print(f'启动检查通过：Python {sys.version.split()[0]} / Streamlit {streamlit.__version__} / Cantera {cantera.__version__}')
             print(f'实际程序源码：{Path(pyteck.__file__).resolve()}')
             return 0
-        launch(args.port,args.no_browser)
+        launch(args.port,args.no_browser,workspace=args.workspace)
         return 0
     except Exception as error:
         print(str(error),file=sys.stderr)

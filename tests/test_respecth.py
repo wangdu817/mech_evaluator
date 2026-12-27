@@ -25,14 +25,22 @@ DEMO = ROOT / "examples" / "respecth"
 
 
 @pytest.fixture(scope="session")
-def demo():
+def demo(tmp_path_factory):
+    workspace = tmp_path_factory.mktemp("demo")
     config = load_config(DEMO / "demo.yaml")
-    return prepare_run(config)
+    config.output = str(workspace / "output")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PYTECK_WORKSPACE", str(workspace))
+        return prepare_run(config)
 
 
-def test_real_library_value_preservation():
-    files = discover_experiments(ROOT.parent)
-    assert len(files) == 37
+@pytest.mark.local_library
+def test_real_library_value_preservation(local_library_root):
+    files = discover_experiments(local_library_root)
+    if not files:
+        pytest.skip("local_library: no experiment XML files in supplied input directory")
+    # The live source library may grow; validate all discovered files below.
+    assert files and len(files) == len(set(files))
     total = 0
     raw_total = 0
     measurement_values = 0
@@ -60,8 +68,9 @@ def test_real_library_value_preservation():
     assert measurement_values > total
 
 
-def test_instruments_and_zero_values():
-    experiment = load_experiment(ROOT.parent / "exp1" / "Marrodan_2024_Set1.xml")
+@pytest.mark.local_library
+def test_instruments_and_zero_values(local_library_file):
+    experiment = load_experiment(local_library_file("exp1/Marrodan_2024_Set1.xml"))
     species = [s for s in experiment.observations if s.species == "CH3NH2"]
     assert len(species) == 2
     assert {s.instrument for s in species} == {"FTIR", "microGC"}
@@ -70,16 +79,21 @@ def test_instruments_and_zero_values():
 
 
 @pytest.mark.parametrize("name", ["x00003001.xml", "x10000008.xml", "x20000028.xml"])
-def test_v23_examples_parse(name):
-    experiment = load_experiment(ROOT.parent / name)
+@pytest.mark.local_library
+def test_v23_examples_parse(name, local_library_file):
+    experiment = load_experiment(local_library_file(name))
     assert experiment.version == "2.3"
     assert experiment.groups and experiment.observations
     assert experiment.xml_text
+    assert not experiment.issues
 
 
 def test_units():
     assert to_si(200, "ppm", "composition") == pytest.approx(.0002)
     assert to_si(1, "mol/cm3", "concentration") == 1e6
+    assert to_si(250, "mm/s", "laminar burning velocity") == pytest.approx(.25)
+    from pyteck.respecth.units import from_si
+    assert from_si(.25, "mm/s") == pytest.approx(250)
     with pytest.raises(ValueError):
         to_si(1, "mol/m3", "composition")
 
@@ -106,10 +120,10 @@ def test_dense_rule_never_guesses(demo):
     group.conditions[0].residence_time = group.conditions[1].residence_time = .05
 
 
-def test_pfr_independent_cantera(demo):
+def test_pfr_independent_cantera(demo, tmp_path):
     _, cases, _ = demo
     case = next(c for c in cases if c.kind == "pfr" and c.condition.temperature == 1000)
-    result = simulate_case(case, ROOT / "results" / "test-physics")
+    result = simulate_case(case, tmp_path / "physics")
     assert result.status == "success", result.reason
     gas = load_gas(case.mechanism.path, case.mechanism.phase)
     gas.TPX = case.condition.temperature, case.condition.pressure, case.condition.composition
@@ -123,20 +137,20 @@ def test_pfr_independent_cantera(demo):
 
 
 @pytest.mark.parametrize("kind", ["pfr", "jsr"])
-def test_nonreactive_inlet_conservation(kind, demo):
+def test_nonreactive_inlet_conservation(kind, demo, tmp_path):
     _, cases, _ = demo
     case = replace(next(c for c in cases if c.kind == kind), id=f"inert-{kind}")
     case.condition = replace(case.condition, composition={"AR": 1.}, temperature=500.)
     case.targets = [{"key": "argon", "quantity": "composition", "species": "AR", "units": "mole fraction"}]
-    result = simulate_case(case, ROOT / "results" / "test-physics")
+    result = simulate_case(case, tmp_path / "physics")
     assert result.status == "success", result.reason
     assert result.predictions["argon"] == pytest.approx(1, abs=1e-10)
 
 
-def test_jsr_independent_reference(demo):
+def test_jsr_independent_reference(demo, tmp_path):
     _, cases, _ = demo
     case = next(c for c in cases if c.kind == "jsr" and c.condition.temperature == 1000)
-    result = simulate_case(case, ROOT / "results" / "test-physics")
+    result = simulate_case(case, tmp_path / "physics")
     assert result.status == "success", result.reason
     gas = load_gas(case.mechanism.path)
     gas.TPX = case.condition.temperature, case.condition.pressure, case.condition.composition
@@ -167,16 +181,23 @@ def test_ignition_zero_target_and_no_proxy(demo):
     experiment.ignition_type = {"target": "p", "type": "d/dt max"}
 
 
-def test_no_ignition_history_and_boundary(demo):
+def test_no_ignition_history_and_boundary(demo, tmp_path):
     _, cases, _ = demo
     case = replace(next(c for c in cases if c.kind == "ignition"), id="no-ignition")
     case.condition = replace(case.condition, temperature=300.)
-    result = simulate_case(case, ROOT / "results" / "test-physics")
+    result = simulate_case(case, tmp_path / "physics")
     assert result.status == "no_ignition"
     assert not result.predictions
     assert Path(result.history_path).exists()
     with pytest.raises(NoIgnition):
         extract_ignition(np.linspace(0, 1, 100), np.linspace(0, 1, 100)**3, "d/dt max", {})
+
+
+def sealed_predictions(case, predictions):
+    from pyteck.respecth.recovery import seal_result
+    return seal_result(CaseResult(case.id, "success", predictions,
+        validation={"requested": False, "passed": True, "method": "solver_completion"},
+        metadata={"backend": "cantera", "cantera_version": ct.__version__}), case, absent=True)
 
 
 def test_upstream_score_and_failure_coverage(demo):
@@ -188,7 +209,7 @@ def test_upstream_score_and_failure_coverage(demo):
     for c in ignition_cases:
         target = c.targets[0]
         index = target["point_indices"][0]
-        results.append(CaseResult(c.id, "success", {series.id: 2*series.y[index]}, validation={'passed': True}))
+        results.append(sealed_predictions(c, {series.id: 2*series.y[index]}))
     report = evaluate_results([experiment], results, {}, ignition_cases)
     scale = estimate_std_dev(np.array(series.x), np.log(np.array(series.y)))
     for curve in report["formal"]["curves"]:
@@ -208,7 +229,7 @@ def test_zero_curve_needs_explicit_scale(demo):
     saved = series.y
     series.y = [0.] * len(series.y)
     selected = [c for c in cases if c.kind == "pfr"]
-    results = [CaseResult(c.id, "success", {t["key"]: 0. for t in c.targets}, validation={'passed': True}) for c in selected]
+    results = [sealed_predictions(c, {t["key"]: 0. for t in c.targets}) for c in selected]
     report = evaluate_results([experiment], results, {}, selected)
     assert not report["formal"]["ranking"]
     report = evaluate_results([experiment], results, {"scales": {series.species: 1e-6}}, selected)
@@ -230,21 +251,21 @@ def test_fingerprint_tracks_mechanism_and_solver(demo):
     assert {c.id for c in original}.isdisjoint({c.id for c in changed})
 
 
-def test_prepared_identity_is_stable():
+def test_prepared_identity_is_stable(tmp_path):
     settings = {"id": "stable", "path": str(DEMO / "mechanisms" / "h2o2.yaml"),
-                "prepared_dir": str(ROOT / "results" / "test-prepared")}
+                "prepared_dir": str(tmp_path / "prepared")}
     first = prepare_mechanism(settings)
     second = prepare_mechanism(settings)
     assert first.sha256 == second.sha256
     assert first.path == second.path
 
 
-def test_obsolete_normalization_does_not_change_actual_fractions(demo):
+def test_obsolete_normalization_does_not_change_actual_fractions(demo, tmp_path):
     _, cases, _ = demo
     base = next(c for c in cases if c.kind == "pfr" and c.condition.temperature == 1000)
-    wet = simulate_case(base, ROOT / "results" / "test-physics")
+    wet = simulate_case(base, tmp_path / "physics")
     dry_case = replace(base, id="dry-conversion", config={**base.config, "concentration_basis": "dry"})
-    dry = simulate_case(dry_case, ROOT / "results" / "test-physics")
+    dry = simulate_case(dry_case, tmp_path / "physics")
     assert dry.status == wet.status == "success"
     with h5py.File(wet.history_path, "r") as h:
         water = h["mole_fractions"][-1][base.mechanism.species.index("H2O")]
@@ -279,7 +300,7 @@ def test_cancel_before_start(demo, tmp_path):
     _, cases, _ = demo
     marker = tmp_path / "CANCEL"
     marker.touch()
-    result = simulate_case(cases[0], ROOT / "results" / "test-physics", marker)
+    result = simulate_case(cases[0], tmp_path / "physics", marker)
     assert result.status == "cancelled"
 
 
@@ -316,7 +337,7 @@ def test_first_order_analytic_model(kind, demo, tmp_path):
                    condition=replace(base.condition, composition={"A": .1, "AR": .9},
                                      residence_time=.2, temperature=800.),
                    targets=[{"key": "A", "quantity": "composition", "species": "A", "units": "mole fraction"}])
-    result = simulate_case(case, ROOT/"results"/"test-physics")
+    result = simulate_case(case, tmp_path / "physics")
     assert result.status == "success", result.reason
     exact = .1*np.exp(-1) if kind == "pfr" else .1/2
     assert result.predictions["A"] == pytest.approx(exact, rel=1e-6)
@@ -341,10 +362,10 @@ def test_no_species_survives_yaml_serialization(demo):
     assert gas.n_species == 53
 
 
-def test_ignition_independent_reference(demo):
+def test_ignition_independent_reference(demo, tmp_path):
     _, cases, _ = demo
     case = next(c for c in cases if c.kind == "ignition" and c.condition.temperature == 1100)
-    result = simulate_case(case, ROOT/"results"/"test-physics")
+    result = simulate_case(case, tmp_path / "physics")
     assert result.status == "success", result.reason
     gas = load_gas(case.mechanism.path)
     gas.TPX = case.condition.temperature, case.condition.pressure, case.condition.composition
@@ -360,10 +381,10 @@ def test_ignition_independent_reference(demo):
     assert next(iter(result.predictions.values())) == pytest.approx(independent, rel=.005)
 
 
-def test_flame_independent_reference(demo):
+def test_flame_independent_reference(demo, tmp_path):
     _, cases, _ = demo
     case = next(c for c in cases if c.kind == "flame" and c.condition.scan_value == 1)
-    result = simulate_case(case, ROOT/"results"/"test-physics")
+    result = simulate_case(case, tmp_path / "physics")
     assert result.status == "success", result.reason
     gas = load_gas(case.mechanism.path)
     gas.TPX = case.condition.temperature, case.condition.pressure, case.condition.composition
@@ -385,7 +406,7 @@ def test_invalid_point_does_not_block_valid_point(demo, tmp_path):
     generated, _ = build_cases([experiment], load_config(DEMO/'demo.yaml'), [cases[0].mechanism])
     assert generated[0].issues
     assert not generated[1].issues
-    assert simulate_case(generated[0], ROOT/'results/test-physics').status == 'invalid_input'
+    assert simulate_case(generated[0], tmp_path / "physics").status == 'invalid_input'
 
 
 def test_duplicate_measurements_share_solve(demo, tmp_path):
@@ -429,12 +450,11 @@ def test_nonfinite_missing_or_unverified_predictions_never_rank(demo):
     experiments, all_cases, _ = demo
     experiment = next(e for e in experiments if e.kind == 'pfr')
     cases = [c for c in all_cases if c.experiment_id == experiment.id]
-    results = [CaseResult(c.id, 'success', {t['key']: .01 for t in c.targets},
-                          validation={'passed': True}) for c in cases]
+    results = [sealed_predictions(c, {t['key']: .01 for t in c.targets}) for c in cases]
     results[0].predictions[cases[0].targets[0]['key']] = float('nan')
     report = evaluate_results([experiment], results, {}, cases)
     assert len(report['formal']['ranking']) == 1
-    assert report['excluded_points'] == 1
+    assert report['excluded_points'] == sum(len(t['point_indices']) for t in cases[0].targets)
     results[0].predictions = {}
     report = evaluate_results([experiment], results, {}, cases)
     assert len(report['formal']['ranking']) == 1
@@ -480,17 +500,16 @@ def test_obsolete_measurement_confirmation_does_not_block_scoring(demo):
     experiments, all_cases, _ = demo
     experiment = next(e for e in experiments if e.kind == 'pfr')
     cases = [replace(c, config={**c.config, 'measurement_basis_confirmed': False}) for c in all_cases if c.experiment_id == experiment.id]
-    results = [CaseResult(c.id, 'success', {t['key']: .01 for t in c.targets}, validation={'passed': True}) for c in cases]
+    results = [sealed_predictions(c, {t['key']: .01 for t in c.targets}) for c in cases]
     report = evaluate_results([experiment], results, {}, cases)
     assert report['formal']['ranking']
     rows = comparison_rows([experiment], cases, results)
     assert all(r['status'] == 'success' and r['residual'] is not None and r['predicted'] == .01 for r in rows)
 
 
-def test_audited_working_serialization_preserves_physical_model(tmp_path):
-    source = ROOT.parent/'mech/audited_working.yaml'
-    if not source.exists():
-        pytest.skip('Local user mechanism unavailable')
+@pytest.mark.local_library
+def test_audited_working_serialization_preserves_physical_model(tmp_path, local_library_file):
+    source = local_library_file("mech/audited_working.yaml")
     original_hash = file_hash(source)
     mechanism = prepare_mechanism({'id': 'audited', 'path': str(source), 'phase': 'gas', 'prepared_dir': str(tmp_path)})
     reference = ct.Solution(yaml=source.read_text(encoding='utf8'), name='gas')

@@ -66,11 +66,21 @@ def test_restart_checks_selected_external_workspace(launcher, monkeypatch, tmp_p
     assert checked==[launcher.ROOT,workspace]
 
 
-def test_stale_busy_service_is_reused_without_shutdown(launcher, monkeypatch):
-    app=launcher.SOURCE/'app.py';app.write_text('')
-    monkeypatch.setattr(launcher,'APP',app)
-    monkeypatch.setattr(launcher,'project_service',lambda _:100)
-    monkeypatch.setattr(launcher,'service_needs_reload',lambda _:True)
-    monkeypatch.setattr(launcher,'restart_blockers',lambda _:['active run'])
-    result=launcher.launch(8502,no_browser=True)
-    assert result['reused'] and result['pid']==100
+def test_frontend_reuse_checks_workspace_and_direct_health(launcher, monkeypatch):
+    from pyteck.respecth import workspace_entry
+
+    app = launcher.SOURCE / 'app.py'
+    app.write_text('')
+    root = launcher.ROOT / 'chosen'
+    monkeypatch.setattr(launcher, 'APP', app)
+    monkeypatch.setattr(workspace_entry, 'connect', lambda path, start: SimpleNamespace(
+        identity=SimpleNamespace(path=path)))
+    observed = []
+    def listener(port, workspace):
+        observed.append((port, workspace))
+        return 100
+    monkeypatch.setattr(launcher, 'project_service', listener)
+    monkeypatch.setattr(launcher, 'healthy', lambda port: port == 8502)
+    result = launcher.launch(8502, no_browser=True, workspace=root)
+    assert result['reused'] and result['pid'] == 100
+    assert observed == [(8502, root)]

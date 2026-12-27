@@ -1,0 +1,54 @@
+{
+  "branch": "feature/pychemkin-backend",
+  "native_acceptance": "partial",
+  "doctor": {
+    "available": true,
+    "package_version": "0.2.0",
+    "selected_ansys_release": "252",
+    "reason_code": "partial_support",
+    "compatibility_mode": "gas_only",
+    "compatibility_version": "1",
+    "missing_bound_symbols": 24
+  },
+  "native_models": {
+    "pfr": "passed_native_vs_cantera",
+    "ignition": "passed_native_vs_cantera",
+    "profile": "passed_native_vs_cantera",
+    "flame": "passed_native_vs_cantera",
+    "jsr": "blocked_native_access_violation_v252",
+    "burner_profile": "blocked_api_requires_261_or_newer"
+  },
+  "focused_regression": {
+    "passed": 82,
+    "failed": 0
+  },
+  "full_offline_regression": {
+    "passed": 328,
+    "failed": 1,
+    "skipped": 23,
+    "deselected": 6,
+    "failure": "tests/test_eval_model.py::TestGetChangingVariable::test_single_point",
+    "failure_detail": "PyKED DataPoint construction raises Pint DimensionalityError converting a quantity array from kelvin to dimensionless; outside the Chemkin adapter path.",
+    "validated_date": "2026-11-03"
+  },
+  "test_environment": {
+    "python": "3.13",
+    "utf8": true,
+    "temporary_outputs": "repository-contained .cache/tmp",
+    "cantera_data": "ASCII temporary copy of installed bundled data (Windows native Unicode path limitation)"
+  },
+  "notes": "v252 only: gas-only conditional bindings and direct native gas-state extraction. Ansys and installed PyChemkin files unmodified. v261 native runs not tested. Unsupported models rejected before native solve.",
+  "previous_validation_date": "2026-11-03",
+  "validated_date": "2026-11-05",
+  "native_integration": {
+    "passed": 4,
+    "skipped": 2,
+    "failed": 0,
+    "command": "PYTECK_CHEMKIN_INTEGRATION=1 python -m pytest -q -m chemkin_integration tests/test_chemkin_integration.py",
+    "scope": "One synthetic scoring case per type, numerical tightening plus Cantera comparison; not validation of arbitrary mechanisms."
+  },
+  "compatibility_regression": {
+    "passed": 65,
+    "failed": 0
+  }
+}

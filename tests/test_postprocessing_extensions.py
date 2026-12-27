@@ -24,12 +24,12 @@ def test_actual_macro_subplots_and_conditions(tmp_path):
     experiments=[load_experiment(p) for p in paths]
     output=tmp_path/'figures'
     render_figures(experiments,{'cases':[],'results':[]},{'output':str(output),'macro_layout':'subplots','columns':2})
-    records=json.loads((output/'figure_sources.json').read_text())
+    records=json.loads((output/'figure_sources.json').read_text(encoding='utf-8'))
     # Metadata format is the renderer's public export.
     if isinstance(records,dict): records=records.get('figures',records.get('sources',[]))
-    assert len(records)==1
-    assert records[0]['macro_layout']=='subplots' and len(records[0]['panels'])==2
-    assert all('φ =' in text for text in records[0]['conditions'])
+    assert len(records)>=2
+    assert all(record['macro_layout']=='subplots' and len(record['panels'])==1 for record in records)
+    assert all('φ =' in text for record in records for text in record['conditions'])
 
 
 def ignition_picker_app(directory):
@@ -63,7 +63,7 @@ def test_ignition_temperature_entry_does_not_require_species(tmp_path):
     assert not app.exception
     assert not any(w.key=='analysis_species_multi' for w in app.multiselect)
     assert app.number_input(key='analysis_time').value==pytest.approx(.001)
-    assert not next(b for b in app.button if b.label=='分析选中工况').disabled
+    assert not app.button(key='analysis_start').disabled
     payload=app.session_state['analysis_cache_plan'][0]['payload']
     assert payload['settings']['target_key']=='temperature_at_fixed_time'
     assert payload['settings']['reference_time']==pytest.approx(.001)

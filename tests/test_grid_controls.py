@@ -99,12 +99,17 @@ render_grid_controls(load_yaml(st.session_state['config_text']), Path('.'))
 ''', default_timeout=60).run()
     assert not app.exception
     assert app.checkbox(key='grid_enabled_input').value is False
-    assert app.number_input(key='grid_count_input').disabled
+    assert not any(w.key == 'grid_count_input' for w in app.number_input)
     app.checkbox(key='grid_enabled_input').check().run()
+    assert not app.number_input(key='grid_count_input').disabled
+    app.number_input(key='grid_count_input').set_value(23)
     app.button[0].click().run()
+    assert load_yaml(app.session_state['config_text'])['grid']['points'] == 23
     assert load_yaml(app.session_state['config_text'])['grid']['enabled'] is True
     app.checkbox(key='grid_enabled_input').uncheck().run()
     app.button[0].click().run()
     assert not app.exception
     assert load_yaml(app.session_state['config_text'])['grid']['enabled'] is False
     assert '仅使用原始实验工况' in app.session_state['action_notice']
+    assert not any(w.key == 'grid_count_input' for w in app.number_input)
+    assert load_yaml(app.session_state['config_text'])['grid']['points'] == 23
