@@ -63,7 +63,56 @@ def _safe_output(config):
     return output
 
 
+def _require_production_backend(config):
+    if config.solver.get('backend') == 'chemkin_cli':
+        raise ValueError('Chemkin CLI production is HOLD until T14 qualification')
+
+
+def _slot_scratch(output):
+    from .workspace_identity import scratch_directory
+    from .workspace_protocol import WorkspaceError
+    root = os.environ.get('PYTECK_SCRATCH_ROOT') or None
+    if root and Path(root).resolve().is_relative_to(Path(output).resolve()):
+        raise WorkspaceError('NotAvailable', phase='scratch',
+                             reason={'code': 'OverlapsOutput', 'field': 'scratch_root'})
+    return scratch_directory(prefix='r-', root=root,
+                             internal_path='r-12345678/0123456789abcdef0123456789abcdef/cache/'
+                                           '0123456789abcdef0123456789abcdef0123456789abcdef.h5.tmp')
+
+
+def _stage_slot_history(result, scratch_work, journal_work):
+    from .models import file_hash
+    from .atomic_io import replace_file
+    from tempfile import mkstemp
+
+    if not result.history_path:
+        return result
+    source = Path(result.history_path)
+    if (not source.resolve(strict=True).is_relative_to(scratch_work.resolve(strict=True))
+            or source.is_symlink()):
+        raise ValueError('Slot returned history outside its private scratch')
+    expected = file_hash(source)
+    receipt = result.metadata.get('history_receipt')
+    if receipt and receipt['sha256'] != expected:
+        raise ValueError('Slot history differs from the worker receipt')
+    target = journal_work / 'history.h5'
+    descriptor, filename = mkstemp(prefix='h-', suffix='.tmp', dir=journal_work)
+    temporary = Path(filename)
+    try:
+        with os.fdopen(descriptor, 'wb') as out, source.open('rb') as stream:
+            shutil.copyfileobj(stream, out)
+            out.flush()
+            os.fsync(out.fileno())
+        if file_hash(temporary) != expected:
+            raise ValueError('Destination staging history differs from scratch')
+        replace_file(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return replace(result, history_path=str(target))
+
+
 def prepare_run(config, progress=None):
+    _require_production_backend(config)
     native = config.solver.get('backend') == 'chemkin'
     separate_grids = any('grid' in mechanism for mechanism in config.mechanisms)
     total = (1 + len(config.datasets) + len(config.mechanisms) * (2 if native else 1)
@@ -175,6 +224,7 @@ def run_project(config, progress=None, cancel_event: threading.Event | None = No
         raise ValueError('Deleting previous results requires an explicit full rerun')
     if not isinstance(config, RunConfig):
         config = RunConfig.from_dict(config)
+    _require_production_backend(config)
     output = _safe_output(config)
     from .workspace_locks import acquire, run_lock
     from .workspace_access import owned_root
@@ -276,6 +326,8 @@ def _run(config, output, progress, cancel_event, *, force_rerun=False, discard_p
     attempt_id = uuid.uuid4().hex if attempt_id is None else attempt_id
     if not identifier(run_id) or not identifier(attempt_id):
         raise ValueError('Invalid calculation attempt identity')
+    if frozen_plan is not None:
+        _require_production_backend(config)
     journal = DispatchJournal(output)
     if journal.attempt(run_id, attempt_id).exists():
         from .workspace_protocol import WorkspaceError
@@ -470,12 +522,25 @@ def _run(config, output, progress, cancel_event, *, force_rerun=False, discard_p
     entry = importlib.import_module("pyteck.respecth.process_entry").execute_case
 
     def prepare(identity, case_id):
-        work = journal.intent(identity, case_id)
+        journal_work = journal.intent(identity, case_id)
+        work = scratch / identity.task_id
+        work.mkdir()
         marker = work / 'CANCEL'
-        return (str(work), str(marker)), marker, lambda event: journal.event(identity, event)
+
+        def record(event):
+            journal.event(identity, event)
+            if event == 'started':
+                # Keep the journal-side readiness marker for existing local observers.
+                (journal_work / 'ready').touch(exist_ok=False)
+
+        return (str(work), str(marker)), marker, record
 
     manifest['execution']['task_timeout_seconds'] = config.task_timeout_seconds
     with ExitStack() as stack:
+        from .slot_worker import slot_scratch_scope
+        scratch = Path(stack.enter_context(_slot_scratch(output))) if remaining else None
+        manifest['execution']['slot_scratch'] = 'preflight_passed' if scratch else 'not_needed'
+        stack.enter_context(slot_scratch_scope(scratch))
         pool = stack.enter_context(TaskExecutor(
             workers, timeout_seconds=config.task_timeout_seconds, run_id=run_id,
             attempt_id=attempt_id, record_control=lambda command, identity, case_id:
@@ -583,7 +648,20 @@ def _run(config, output, progress, cancel_event, *, force_rerun=False, discard_p
                                 result = seal_result(result, case)
                             except (OSError, ValueError, KeyError) as error:
                                 result = replace(result, status='unverified', reason=str(error))
+                        if result.history_path:
+                            scratch_source = Path(result.history_path)
+                            result = _stage_slot_history(
+                                result, scratch / future.identity.task_id,
+                                journal.task(future.identity) / 'work')
+                        else:
+                            scratch_source = None
                         result = journal.commit(future.identity, result)
+                        if scratch_source is not None:
+                            try:
+                                scratch_source.unlink()
+                            except OSError:
+                                # The run-owned scratch is cleaned after all Jobs drain.
+                                pass
                         committed_dispatches += 1
                     done[case.id] = result
                     if event:

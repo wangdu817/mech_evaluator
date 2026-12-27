@@ -1,4 +1,4 @@
-"""Native workspace client. Every request uses a new pinned direct connection."""
+"""Native workspace client with one reusable pinned RPC connection and separate SSE."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from ipaddress import IPv4Address
@@ -8,6 +8,8 @@ import hmac
 import http.client
 import re
 import ssl
+from threading import Lock
+import time
 from urllib.error import HTTPError
 from urllib.request import (
     HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener,
@@ -61,14 +63,18 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
             raise
 
 
+def _client_tls():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE  # The per-instance DER pin is mandatory in connect().
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 class _HTTPSHandler(HTTPSHandler):
     def __init__(self, pin):
         self.pin = pin
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE  # The per-instance DER pin is mandatory in connect().
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        super().__init__(context=context)
+        super().__init__(context=_client_tls())
 
     def https_open(self, request):
         return self.do_open(partial(_PinnedHTTPS, pin=self.pin), request, context=self._context)
@@ -80,12 +86,34 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _UNSET = object()
+_RPC_REUSE_WINDOW = 1.5
+
+
+def _rpc_headers(info, token):
+    return {"Authorization": f"Bearer {token}", "X-Workspace-ID": info["workspace_id"],
+            "X-Instance-ID": info["instance_id"]}
 
 
 class WorkspaceClient:
     def __init__(self, root, *, timeout=5):
         self.identity = identify(root)
         self.timeout = timeout
+        self._rpc_lock = Lock()
+        self._idle_rpc = None
+        self._rpc_epoch = 0
+
+    def __del__(self):
+        idle = getattr(self, "_idle_rpc", None)
+        if idle is not None:
+            idle[2].close()
+
+    def close(self):
+        """Release the idle RPC socket. The client may be used again."""
+        with self._rpc_lock:
+            self._rpc_epoch += 1
+            if self._idle_rpc is not None:
+                self._idle_rpc[2].close()
+                self._idle_rpc = None
 
     def _credentials(self):
         info = decode(self.identity.discovery.read_bytes())
@@ -119,8 +147,7 @@ class WorkspaceClient:
     def _open(self, path, info, token, *, body=None, last_id=None, expected_id=None):
         # An explicit empty ProxyHandler defeats environment and system proxies.
         opener = build_opener(ProxyHandler({}), _HTTPSHandler(info["cert_pin"]), _NoRedirect())
-        headers = {"Authorization": f"Bearer {token}", "X-Workspace-ID": info["workspace_id"],
-                   "X-Instance-ID": info["instance_id"]}
+        headers = _rpc_headers(info, token)
         if body is not None:
             headers["Content-Type"] = "application/json"
         if last_id is not None:
@@ -130,25 +157,32 @@ class WorkspaceClient:
             response = opener.open(Request(url, data=body, headers=headers), timeout=self.timeout)
         except HTTPError as error:
             with error:
-                if 300 <= error.code < 400:
-                    raise ConnectionError("Workspace HTTP redirect was refused") from None
-                if error.headers.get_content_type() == "application/json":
-                    result = self._decode_response(error)
-                    try:
-                        failure_data = result["error"]
-                        data = dict(failure_data["data"])
-                        code = data.pop("code")
-                        failure = WorkspaceError(code, **data)
-                        if (set(result) == {"jsonrpc", "id", "error"} and result["jsonrpc"] == "2.0"
-                                and result["id"] in (expected_id, None) and failure.status == error.code
-                                and failure_data["code"] == failure.rpc_code
-                                and failure_data["message"] == failure.code):
-                            raise failure from None
-                    except (KeyError, TypeError) as invalid:
-                        raise ConnectionError("Malformed workspace error receipt") from invalid
-                raise ConnectionError(f"Unexpected workspace HTTP status {error.code}") from None
+                self._raise_error(error, error.code, expected_id)
         with response:
             yield response
+
+    def _raise_error(self, response, status, expected_id):
+        if 300 <= status < 400:
+            raise ConnectionError("Workspace HTTP redirect was refused") from None
+        if response.headers.get_content_type() == "application/json":
+            self._raise_rpc_error(self._decode_response(response), status, expected_id)
+        raise ConnectionError(f"Unexpected workspace HTTP status {status}") from None
+
+    @staticmethod
+    def _raise_rpc_error(result, status, expected_id):
+        try:
+            failure_data = result["error"]
+            data = dict(failure_data["data"])
+            code = data.pop("code")
+            failure = WorkspaceError(code, **data)
+            if (set(result) == {"jsonrpc", "id", "error"} and result["jsonrpc"] == "2.0"
+                    and result["id"] in (expected_id, None) and failure.status == status
+                    and failure_data["code"] == failure.rpc_code
+                    and failure_data["message"] == failure.code):
+                raise failure from None
+        except (KeyError, TypeError) as invalid:
+            raise ConnectionError("Malformed workspace error receipt") from invalid
+        raise ConnectionError(f"Unexpected workspace HTTP status {status}") from None
 
     @staticmethod
     def _decode_response(response):
@@ -157,10 +191,7 @@ class WorkspaceClient:
             raise ConnectionError("Workspace response exceeds the JSON limit")
         return decode(body)
 
-    def call(self, method, *, payload=None, idempotency_key=None, expected_revision=None, **identities):
-        if set(identities) - set(IDENTITY_FIELDS):
-            raise TypeError("Unknown workspace envelope field")
-        info, token = self._credentials()
+    def _call_rpc(self, connection, info, token, method, payload, idempotency_key, expected_revision, identities):
         request_id = uuid.uuid4().hex
         params = {name: identities.get(name) for name in IDENTITY_FIELDS}
         params.update(protocol_version=PROTOCOL_VERSION, workspace_id=info["workspace_id"],
@@ -168,15 +199,77 @@ class WorkspaceClient:
                       idempotency_key=idempotency_key, expected_revision=expected_revision,
                       payload={} if payload is None else payload)
         body = frame({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
-        with self._open(RPC_PATH, info, token, body=body, expected_id=request_id) as response:
+        connection.request("POST", RPC_PATH, body=body,
+                           headers={**_rpc_headers(info, token), "Content-Type": "application/json"})
+        with connection.getresponse() as response:
+            if 300 <= response.status < 400:
+                raise ConnectionError("Workspace HTTP redirect was refused")
+            lengths = response.headers.get_all("Content-Length", [])
+            if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,7}", lengths[0])
+                    or not 0 < int(lengths[0]) <= MAX_BODY or "Transfer-Encoding" in response.headers
+                    or response.headers.defects or response.headers.get_content_type() != "application/json"):
+                raise ConnectionError("Invalid workspace RPC response framing")
             msg = self._decode_response(response)
+            if response.length != 0:
+                raise ConnectionError("Incomplete workspace RPC response")
+            if response.status != 200:
+                self._raise_rpc_error(msg, response.status, request_id)
             if (not isinstance(msg, dict) or msg.keys() != {"jsonrpc", "id", "result"}
                     or msg.get("id") != request_id or msg.get("jsonrpc") != "2.0"):
                 raise ConnectionError("Mismatched workspace RPC receipt")
             return msg["result"]
 
+    def call(self, method, *, payload=None, idempotency_key=None, expected_revision=None, **identities):
+        if set(identities) - set(IDENTITY_FIELDS):
+            raise TypeError("Unknown workspace envelope field")
+        for retry in (True, False):
+            try:
+                info, token = self._credentials()
+            except BaseException:
+                self.close()
+                raise
+            binding = (info, token)
+            with self._rpc_lock:
+                idle, self._idle_rpc = self._idle_rpc, None
+                epoch = self._rpc_epoch
+            connection = None
+            if idle is not None:
+                expires, bound, previous = idle
+                if bound == binding and time.monotonic() < expires:
+                    connection = previous
+                else:
+                    previous.close()
+            reused = connection is not None
+            if not reused:
+                connection = _PinnedHTTPS(f"127.0.0.1:{info['port']}", pin=info["cert_pin"],
+                                          timeout=self.timeout, context=_client_tls())
+            reusable = False
+            try:
+                result = self._call_rpc(connection, info, token, method, payload, idempotency_key,
+                                        expected_revision, identities)
+                reusable = True
+                return result
+            except WorkspaceError as error:
+                reusable = error.status in {404, 409, 422, 423}
+                raise
+            except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError, ssl.SSLEOFError):
+                if not (retry and reused and idempotency_key is None):
+                    raise
+            finally:
+                with self._rpc_lock:
+                    if (reusable and connection.sock is not None and self._idle_rpc is None
+                            and self._rpc_epoch == epoch):
+                        self._idle_rpc = (time.monotonic() + _RPC_REUSE_WINDOW, binding, connection)
+                    else:
+                        connection.close()
+
     def snapshot(self):
         return self.call("workspace.snapshot")
+
+    def scope_summary(self, project_id, simulation_id, *, scope_version, edit_seq, draft_ref, cursor=None):
+        """Read exact tree counts and selection for the first 32 rows of the first physical group."""
+        data = {"scope_version": scope_version, "edit_seq": edit_seq, "draft_ref": draft_ref, "cursor": cursor}
+        return self.call("scope.summary", project_id=project_id, simulation_id=simulation_id, payload=data)
 
     def draft_selection_page(self, project_id, simulation_id, *, cursor=None, mechanism_cursor=None,
                              limit=256, edit_seq=_UNSET, draft_ref=_UNSET, scope_version=_UNSET,

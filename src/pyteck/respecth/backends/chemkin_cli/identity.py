@@ -8,7 +8,7 @@ from .capabilities import model_files
 
 
 _ADAPTER_FILES = ('__init__.py', 'capabilities.py', 'discovery.py', 'environment.py',
-                  'identity.py', 'inputs.py', 'templates.py')
+                  'identity.py', 'inputs.py', 'templates.py', 'parse.py', 'process.py', 'protocol.py')
 _RUNTIME_KEYS = ('build_id', 'components', 'template_sha256')
 _CLOSED_LIBRARIES = ('run_chemkin_env_setup_part2.bat', 'auroradll.dll', 'chemdll.dll',
                      'KINeticsdll.dll', 'xerces-c_3_2.dll')

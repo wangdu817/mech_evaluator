@@ -1,4 +1,5 @@
 """Single commit point for workspace state, command receipts and sequenced events."""
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -14,6 +15,42 @@ from .workspace_protocol import MAX_BODY, WorkspaceError, decode, encode, frame
 _EVENT_LIMIT = 128
 REPLAY_EVENTS = 2048
 SSE_OVERHEAD = 64
+
+
+def _read_only(*args, **kwargs):
+    raise TypeError("Committed workspace state is read-only")
+
+
+class _SnapshotDict(dict):
+    # Preserve JSON encoding and existing read handlers' dict/list checks.
+    __slots__ = ()
+    __init__ = __setitem__ = __delitem__ = __ior__ = clear = pop = popitem = setdefault = update = _read_only
+
+    def __deepcopy__(self, memo):
+        return {key: deepcopy(value, memo) for key, value in self.items()}
+
+
+class _SnapshotList(list):
+    __slots__ = ()
+    __init__ = __setitem__ = __delitem__ = __iadd__ = __imul__ = append = clear = extend = _read_only
+    insert = pop = remove = reverse = sort = _read_only
+
+    def __deepcopy__(self, memo):
+        return [deepcopy(value, memo) for value in self]
+
+
+def freeze_json(value):
+    if isinstance(value, (_SnapshotDict, _SnapshotList)):
+        return value
+    if isinstance(value, dict):
+        frozen = dict.__new__(_SnapshotDict)
+        dict.__init__(frozen, ((key, freeze_json(item)) for key, item in value.items()))
+        return frozen
+    if isinstance(value, list):
+        frozen = list.__new__(_SnapshotList)
+        list.__init__(frozen, (freeze_json(item) for item in value))
+        return frozen
+    return value
 
 
 @dataclass
@@ -74,6 +111,9 @@ class WorkspaceJournal:
                 raise ValueError("Journal workspace ID does not match the local binding")
             self._replay_publications()
             self._repair_projection()
+            with self.changed:
+                self._committed = freeze_json(self._load_state())
+                self._last_event_seq = self._db.execute("SELECT coalesce(max(seq), 0) FROM events").fetchone()[0]
         except BaseException:
             self._db.close()
             raise
@@ -125,24 +165,23 @@ class WorkspaceJournal:
         if self.stopped or self.broken:
             raise WorkspaceError("ServiceUnavailable", retryable=True)
 
-    def _state(self):
+    def _load_state(self):
         return json.loads(self._db.execute("SELECT body FROM state WHERE id=1").fetchone()[0])
-
-    def _watermark(self):
-        return self._db.execute("SELECT coalesce(max(seq), 0) FROM events").fetchone()[0]
 
     def snapshot(self, project=None):
         with self.changed:
             self._ready()
-            watermark = self._watermark()
-            raw = self._state()
+            watermark = self._last_event_seq
+            raw = self._committed
             state = project(raw, watermark) if project else raw
             return {"workspace_id": self.workspace_id, "state": state, "last_event_seq": watermark}
 
-    def read(self, request, handler):
+    def read(self, request, handler, *, locked=False):
         with self.changed:
             self._ready()
-            snapshot = self._state()
+            snapshot = self._committed
+            if locked:
+                return handler(request, snapshot)
         return handler(request, snapshot)
 
     def commit(self, principal, request, handler):
@@ -159,7 +198,7 @@ class WorkspaceJournal:
                     raise WorkspaceError("IdempotencyConflict", phase="commit")
                 return previous[1], decode(previous[2])
 
-            txn = Transaction(self._state())
+            txn = Transaction(deepcopy(self._committed))
             try:
                 receipt = {"result": handler(request, txn)}
                 status = 200
@@ -180,12 +219,15 @@ class WorkspaceJournal:
                 self._db.execute("BEGIN IMMEDIATE")
                 began = True
                 if status == 200:
-                    self._db.execute("UPDATE state SET body=? WHERE id=1", (encode(txn.state),))
+                    state_body = encode(txn.state)
+                    # Normalize exactly as on restart and sever all transaction/receipt aliases.
+                    committed = freeze_json(json.loads(state_body))
+                    self._db.execute("UPDATE state SET body=? WHERE id=1", (state_body,))
                     self._db.executemany("INSERT INTO project_publications VALUES (?, ?)",
                                          [(key, encode(value)) for key, value in txn.project_publications.items()])
                     if not txn.events:
                         txn.emit(request.method, phase="commit")
-                    watermark = self._watermark()
+                    watermark = self._last_event_seq
                     for offset, declared in enumerate(txn.events, 1):
                         seq = watermark + offset
                         event = {name: request.params[name] for name in
@@ -200,6 +242,9 @@ class WorkspaceJournal:
                 self._db.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?)",
                                  (*key, digest, status, encode(receipt)))
                 self._db.execute("COMMIT")
+                if status == 200:
+                    self._committed = committed
+                    self._last_event_seq = watermark + len(bodies)
             except BaseException:
                 if self._db.in_transaction:
                     self._db.execute("ROLLBACK")
@@ -239,7 +284,7 @@ class WorkspaceJournal:
             txn = Transaction({})
             txn.emit(code, phase=phase, **fields)
             declared = txn.events[0]
-            seq = self._watermark() + 1
+            seq = self._last_event_seq + 1
             event = dict.fromkeys(("project_id", "simulation_id", "plan_id", "run_id", "attempt_id"))
             event.update(declared, seq=seq, workspace_id=self.workspace_id,
                          timestamp_utc=datetime.now(timezone.utc).isoformat())
@@ -247,6 +292,7 @@ class WorkspaceJournal:
             if len(body) > MAX_BODY - SSE_OVERHEAD:
                 raise WorkspaceError("PayloadTooLarge", phase="events")
             self._db.execute("INSERT INTO events VALUES (?, ?)", (seq, body))
+            self._last_event_seq = seq
             try:
                 if self._check_projection():
                     with self.path.open("ab") as stream:
@@ -260,7 +306,7 @@ class WorkspaceJournal:
                 self.changed.notify_all()
 
     def _check_cursor(self, cursor):
-        watermark = self._watermark()
+        watermark = self._last_event_seq
         if not self._check_projection() or not max(0, watermark - REPLAY_EVENTS) <= cursor <= watermark:
             raise WorkspaceError("SnapshotRequired", phase="events", retryable=True)
 
@@ -272,7 +318,7 @@ class WorkspaceJournal:
     def events_after(self, cursor, *, wait):
         with self.changed:
             self.changed.wait_for(
-                lambda: self.stopped or self.broken or self._watermark() != cursor, timeout=wait)
+                lambda: self.stopped or self.broken or self._last_event_seq != cursor, timeout=wait)
             self._ready()
             self._check_cursor(cursor)
             rows = list(self._db.execute(

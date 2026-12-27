@@ -1,5 +1,8 @@
 """Built-in, durable workspace operations for native clients."""
+from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import asdict
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -10,11 +13,13 @@ import uuid
 from .models import RunConfig, digest
 from .plan_service import PlanService, SubmitRequest
 from .workspace_access import contained, relative_ref, service_writer
-from .workspace_events import REPLAY_EVENTS
+from .workspace_events import REPLAY_EVENTS, freeze_json
 from .workspace_protocol import MAX_BODY, Request, WorkspaceError, decode, encode, identifier, public_data
 
 _OPERATIONS = {"start", "resume", "retry_failed", "recompute"}
 _ACTIVE = {"accepted", "dispatching", "running", "scoring", "plotting"}
+_SCOPE_CACHE_BYTES = 8 * MAX_BODY
+_SCOPE_CACHE_ENTRIES = 128
 
 
 def invalid(field, reason):
@@ -45,10 +50,11 @@ def conflict(code, field, expected, actual, phase="plan"):
                          differences=[{"field": field, "expected": expected, "actual": actual}])
 
 
-def page(items, version, options, *, project=lambda value: value, budget=MAX_BODY - 2048):
+def page(items, version, options, *, project=lambda value: value, budget=MAX_BODY - 2048,
+         projected=False, max_limit=256):
     limit = options.get("limit", 256)
-    if type(limit) is not int or not 1 <= limit <= 256:
-        invalid("limit", "Page limit must be between 1 and 256")
+    if type(limit) is not int or not 1 <= limit <= max_limit:
+        invalid("limit", f"Page limit must be between 1 and {max_limit}")
     cursor = options.get("cursor")
     offset = 0
     if cursor is not None:
@@ -60,7 +66,7 @@ def page(items, version, options, *, project=lambda value: value, budget=MAX_BOD
             invalid("cursor", "Cursor offset is out of range")
     selected = []
     for item in items[offset:offset + limit]:
-        safe = public_data(project(item))
+        safe = item if projected else public_data(project(item))
         budget -= len(encode(safe)) + 1
         if budget < 0:
             if not selected:
@@ -105,6 +111,46 @@ def _selected_draft_rows(config, selector, scope):
     return sorted(rows, key=lambda row: (row["input_id"], row["sha256"], row["group_id"], row["point_index"]))
 
 
+def _scope_counts(scope, draft):
+    """Return exact counts independent of how many ancestor nodes fit in a frame."""
+    selector = draft[0].get("selector") if draft else None
+    known = selector is not None
+    selected = {tuple(row[name] for name in ("input_id", "sha256", "group_id", "point_index"))
+                for row in _selected_draft_rows(draft[0], selector, scope)} if known else set()
+    nodes, first_parent, viewport_ids = [], None, []
+
+    def visit(node, parent):
+        nonlocal first_parent
+        node_id = node["id"]
+        children = scope.get(node_id, ())
+        entry = {name: node[name] for name in ("id", "kind", "label")}
+        entry.update(parent_id=parent, child_count=len(children))
+        nodes.append(entry)
+        if node["kind"] == "physical":
+            total, checked = len(children), 0
+            for offset, child in enumerate(children if selected else ()):
+                row = child["row"]
+                key = (row["input_id"], row["sha256"], row["group_id"], row["point_index"])
+                if key in selected:
+                    checked += 1
+                    if first_parent is None and offset < 32:
+                        viewport_ids.append(child["id"])
+            if total and first_parent is None:
+                first_parent = node_id
+        else:
+            total, checked = 0, 0
+            for child in children:
+                child_total, child_checked = visit(child, node_id)
+                total += child_total
+                checked += child_checked
+        entry.update(total=total, selected=checked if known else None)
+        return total, checked
+
+    visit({"id": "root", "kind": "root", "label": ""}, None)
+    return {"nodes": nodes, "selection_state": "known" if known else "unknown",
+            "first_parent_id": first_parent, "viewport_selected_ids": viewport_ids if known else None}
+
+
 def ids(record):
     return {name: record[name] for name in
             ("project_id", "simulation_id", "plan_id", "run_id", "attempt_id")}
@@ -144,12 +190,15 @@ class WorkspaceBusiness:
         self.work = service.identity.state_dir / "artifacts"
         self.workers = {}
         self.workers_lock = Lock()
+        self.scope_cache = OrderedDict()
+        self.scope_cache_lock = Lock()
+        self.scope_cache_bytes = 0
         self.ending = False
         self._recover()
 
     def methods(self, method_type):
         reads = {
-            "scope.page": self.scope_page, "plan.page": self.plan_page,
+            "scope.page": self.scope_page, "scope.summary": self.scope_summary, "plan.page": self.plan_page,
             "draft.status": self.draft_status, "draft.selection.page": self.draft_selection_page,
             "result.slice": self.result_slice, "result.compare": self.result_compare,
             "result.inspect": self.result_inspect, "result.files": self.result_files,
@@ -519,9 +568,40 @@ class WorkspaceBusiness:
             })
         return result
 
+    def _scope_projection(self, request, sim_key, version, parent, variant, build, *, draft_ref=None):
+        key = ((version, parent), variant)
+        with self.scope_cache_lock:
+            cached = self.scope_cache.get(key)
+            if cached is not None:
+                self.scope_cache.move_to_end(key)
+                return cached[2]
+        result = freeze_json(build())
+        size = len(encode(result))
+        if size > _SCOPE_CACHE_BYTES:
+            return result
+
+        def remember(_, state):
+            current = state.get("simulations", {}).get(sim_key, {})
+            if current.get("scope_version") != version or (
+                    draft_ref is not None and current.get("draft_ref") != draft_ref):
+                return
+            with self.scope_cache_lock:
+                if self.ending or key in self.scope_cache:
+                    return
+                self.scope_cache[key] = sim_key, size, result
+                self.scope_cache_bytes += size
+                while (len(self.scope_cache) > _SCOPE_CACHE_ENTRIES
+                       or self.scope_cache_bytes > _SCOPE_CACHE_BYTES):
+                    _, (_, removed, _) = self.scope_cache.popitem(last=False)
+                    self.scope_cache_bytes -= removed
+
+        # Commit and cache admission share a lock so retired versions cannot be reinserted.
+        self.service.journal.read(request, remember, locked=True)
+        return result
+
     def scope_page(self, request, state):
         data = payload(request, optional=("scope_version", "parent_id", "cursor", "limit"))
-        _, sim = self._simulation(request, state)
+        sim_key, sim = self._simulation(request, state)
         scope = sim.get("scope", {})
         parent = ident(data.get("parent_id") or "root", "parent_id")
         version = sim.get("scope_version")
@@ -529,8 +609,47 @@ class WorkspaceBusiness:
             raise WorkspaceError("SnapshotRequired", phase="scope", field="scope_version", retryable=True)
         if parent not in scope and parent != "root":
             invalid("parent_id", "Unknown scope node")
-        return {**page(scope.get(parent, []), digest([version, parent]), data),
+        result = self._scope_projection(
+            request, sim_key, version, parent, encode([data.get("cursor"), data.get("limit", 256)]),
+            # _scope stores public_data records in the journal at registration.
+            partial(page, scope.get(parent, ()), digest([version, parent]), data, projected=True),
+        )
+        return {**result,
                 "scope_version": version, "parent_id": parent}
+
+    def scope_summary(self, request, state):
+        fields = ("scope_version", "edit_seq", "draft_ref")
+        data = payload(request, fields, ("cursor",))
+        if any(request.params[name] is not None for name in
+               ("expected_revision", "plan_id", "config_digest", "run_id", "attempt_id")):
+            invalid("params", "This read accepts only project and simulation identities")
+        sim_key, sim = self._simulation(request, state)
+        binding = {name: sim.get(name) for name in fields}
+        for field in fields:
+            expected = data[field]
+            if field == "edit_seq":
+                if type(expected) is not int or expected < -1:
+                    invalid(field, "Expected a draft sequence or -1 for an unregistered draft")
+            elif expected is not None and (not isinstance(expected, str)
+                                           or not re.fullmatch(r"[0-9a-f]{64}", expected)):
+                invalid(field, "Expected a registered digest")
+            if expected != binding[field]:
+                raise WorkspaceError(
+                    "SnapshotRequired", phase="scope", field=field, retryable=True,
+                    differences=[{"field": field, "expected": expected, "actual": binding[field]}],
+                )
+        binding.update(project_id=sim["project_id"], simulation_id=sim["simulation_id"])
+        summary = self._scope_projection(
+            request, sim_key, binding["scope_version"], None, (binding["draft_ref"], binding["edit_seq"]),
+            partial(_scope_counts, sim.get("scope", {}), sim.get("planner", {}).get("draft")),
+            draft_ref=binding["draft_ref"],
+        )
+        nodes = summary["nodes"]
+        # Reserve room for the binding, viewport selection, cursor and complete RPC envelope.
+        result = page(nodes, digest(["summary", binding]), {"limit": len(nodes), "cursor": data.get("cursor")},
+                      budget=MAX_BODY - 64 * 1024, projected=True, max_limit=len(nodes))
+        return {**summary, **binding, "nodes": result["items"], "node_count": result["total"],
+                "next_cursor": result["next_cursor"]}
 
     def _source(self, state, sim, source):
         if not isinstance(source, dict) or source.keys() != {"run_id", "attempt_id"}:
@@ -729,6 +848,20 @@ class WorkspaceBusiness:
                 "output_ref": relative_ref(self.root, output)}
 
     def after_commit(self, request, receipt):
+        if request.method == "draft.apply":
+            sim_key = digest([request.params["project_id"], request.params["simulation_id"]])
+
+            def retire(_, state):
+                sim = state["simulations"][sim_key]
+                with self.scope_cache_lock:
+                    for key, (owner, size, _) in list(self.scope_cache.items()):
+                        (version, parent), variant = key
+                        if owner == sim_key and (version != sim["scope_version"] or (
+                                parent is None and variant[0] != sim["draft_ref"])):
+                            del self.scope_cache[key]
+                            self.scope_cache_bytes -= size
+
+            self.service.journal.read(request, retire, locked=True)
         if request.method.startswith("run."):
             ref = receipt["attempt_id"]
             stored = self.service.journal.read(request, lambda _, state: state["attempts"][ref])
@@ -743,10 +876,6 @@ class WorkspaceBusiness:
                 thread = Thread(target=self._execute, args=(stored, stop), name=f"L2 attempt {ref[:8]}")
                 self.workers[ref] = thread, stop
                 thread.start()
-        elif request.method == "workspace.stop_idle":
-            stopping = self.service.journal.read(request, lambda _, state: state.get("stopping"))
-            if stopping:
-                self.service.stop_requested.set()
 
     def _update_attempt(self, record, code, phase, **fields):
         def update(request, txn):
@@ -785,11 +914,12 @@ class WorkspaceBusiness:
             transition = self._update_attempt(record, "AttemptDispatching", phase)
             if transition["cancel_on_start"]:
                 stop.set()
-            config = RunConfig.from_dict({**record["config"], "output": record["output"]})
+            # Runtime preparation and result receipts can amend nested config/plan values.
+            config = RunConfig.from_dict({**deepcopy(record["config"]), "output": record["output"]})
             with service_writer(self.root):
                 manifest = run_project(config, cancel_event=stop, force_rerun=record["operation"] == "recompute",
                                        run_id=record["run_id"], attempt_id=ref,
-                                       frozen_plan=_load_plan(record["plan"]), event=event)
+                                       frozen_plan=_load_plan(deepcopy(record["plan"])), event=event)
             unknown = sum(item["status"] == "indeterminate" for item in manifest["results"])
             self._update_attempt(record, "AttemptFinished", manifest["status"],
                                  submitted=len(manifest["submitted_cases"]),
@@ -924,6 +1054,9 @@ class WorkspaceBusiness:
         with self.workers_lock:
             self.ending = True
             running = list(self.workers.values())
+        with self.scope_cache_lock:
+            self.scope_cache.clear()
+            self.scope_cache_bytes = 0
         for _, stop in running:
             stop.set()
         for thread, _ in running:

@@ -7,6 +7,17 @@ from ..models import file_hash
 from .process import run_native
 
 
+CHEMKIN_CLI_ANALYSIS_CAPABILITIES = {
+    name: {'supported': False, 'reason': 'Chemkin CLI has no qualified diagnostic export in T13'}
+    for name in ('rop', 'sensitivity')
+}
+
+
+def _require_native_analysis(case):
+    if case.config.get('backend') == 'chemkin_cli':
+        raise ValueError(CHEMKIN_CLI_ANALYSIS_CAPABILITIES['sensitivity']['reason'])
+
+
 def validate_native_inputs(case):
     inputs = case.mechanism.provenance.get('backend_inputs', {}).get('chemkin', {})
     if not inputs.get('chem') or not inputs.get('therm'):
@@ -22,6 +33,7 @@ def validate_native_inputs(case):
 
 def _execute(case, result, indices, directory, *, target_key=None, reference_time=None,
              floor=1e-20, cancel_file=None, progress=None):
+    _require_native_analysis(case)
     from ..analysis import history_coordinates
     history_coordinates(case, result)
     validate_native_inputs(case)
@@ -48,6 +60,7 @@ def _execute(case, result, indices, directory, *, target_key=None, reference_tim
 
 
 def compute_sensitivity(case, result, target_key, indices, directory, **kwargs):
+    _require_native_analysis(case)
     if case.kind == 'ignition':
         raise ValueError('Ignition sensitivity supports fixed-time temperature only')
     return _execute(case, result, indices, directory, target_key=target_key, **kwargs)
@@ -55,6 +68,7 @@ def compute_sensitivity(case, result, target_key, indices, directory, **kwargs):
 
 def compute_temperature_sensitivity(case, result, indices, reference_time, *, directory=None,
                                     cancel_file=None, progress=None):
+    _require_native_analysis(case)
     if case.kind != 'ignition' or not math.isfinite(reference_time) or reference_time <= 0:
         raise ValueError('Temperature sensitivity requires ignition at a positive fixed time')
     return _execute(case, result, indices, directory, target_key='temperature_at_fixed_time',

@@ -20,9 +20,11 @@ def _parser():
     parser.add_argument("--workspace", type=Path, help="Certified local workspace (defaults to PYTECK_WORKSPACE)")
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="Probe the optional backend in isolation")
-    doctor.add_argument("backend", choices=["chemkin"])
+    doctor.add_argument("backend", choices=["chemkin", "chemkin_cli"])
     doctor.add_argument("--version")
     doctor.add_argument("--ansys-dir")
+    doctor.add_argument("--location", type=Path)
+    doctor.add_argument("--model", choices=["ignition", "profile", "pfr", "jsr", "flame", "burner_profile"])
     doctor.add_argument("--timeout", type=float, default=30)
     commands.add_parser("inventory", help="Read experiment XML").add_argument("root")
     for name in ("check", "run", "resume", "retry-failed", "recompute"):
@@ -198,6 +200,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     command = args.command
     if command == "doctor":
+        if args.backend == "chemkin_cli":
+            from .backends.chemkin_cli import doctor_chemkin_cli
+
+            if args.location and args.ansys_dir:
+                parser.error("Use one installation location")
+            data = doctor_chemkin_cli({key: value for key, value in
+                (("version", args.version), ("location", args.location or args.ansys_dir))
+                if value is not None}, model=args.model)
+            _print(data)
+            return int(data["code"] != "ok")
+        if args.location or args.model:
+            parser.error("--location and --model are specific to doctor chemkin_cli")
         from .backends.environment import doctor
 
         try:

@@ -1,6 +1,10 @@
 """Private pipe protocol and process lifetime for one warm calculation slot."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict
 import os
+from pathlib import Path
+from tempfile import mkdtemp
 import pickle
 from queue import Queue
 import sys
@@ -24,6 +28,8 @@ def _inherited_fd(value, flags):
 def main():
     request = _inherited_fd(int(sys.argv[1]), os.O_RDONLY)
     response = _inherited_fd(int(sys.argv[2]), os.O_WRONLY)
+    if os.environ.get('PYTECK_SLOT_CWD'):
+        os.chdir(os.environ.pop('PYTECK_SLOT_CWD'))
     if len(sys.argv) == 4:
         from .process_group import watch_owner
         watch_owner(_inherited_fd(int(sys.argv[3]), os.O_RDONLY))
@@ -54,10 +60,21 @@ class WorkerLost(RuntimeError):
 # Windows temporarily marks only the two child pipe ends inheritable. Prevent
 # simultaneous slot launches from overlapping that inheritance window.
 _launch_lock = threading.Lock()
+_scratch_scope = ContextVar('slot_scratch_scope', default=None)
+
+
+@contextmanager
+def slot_scratch_scope(directory):
+    # Limit the factory default to slots created by the current run owner.
+    token = _scratch_scope.set(directory)
+    try:
+        yield
+    finally:
+        _scratch_scope.reset(token)
 
 
 class SlotWorker:
-    def __init__(self):
+    def __init__(self, *, scratch=None):
         if os.name == 'nt':
             from .windows_job import WindowsJob
             self.group = WindowsJob()
@@ -66,6 +83,8 @@ class SlotWorker:
             self.group = ProcessGroup()
         else:
             raise OSError(f'No controlled calculation slots on {sys.platform}')
+        self.scratch = scratch if scratch is not None else _scratch_scope.get()
+        self.directory = None
         self.worker_pid = None
         self.requests = Queue()
         self.stopping = threading.Event()
@@ -104,6 +123,11 @@ class SlotWorker:
             owned.update((guard, watchdog))
             child += (guard,)
         env = os.environ.copy()
+        env.pop('PYTECK_SLOT_CWD', None)
+        if self.scratch is not None:
+            self.directory = Path(mkdtemp(prefix='s-', dir=self.scratch))
+            for key in ('PYTECK_SLOT_CWD', 'TEMP', 'TMP', 'TMPDIR'):
+                env[key] = str(self.directory)
         env['PYTHONPATH'] = os.pathsep.join(os.path.abspath(path) for path in sys.path)
         for key in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'OMP_NUM_THREADS', 'BLIS_NUM_THREADS'):
             env[key] = '1'
@@ -243,6 +267,19 @@ class SlotWorker:
             evidence['handles_after'] = group.owned_handles()
         if evidence['handles_after']:
             raise RuntimeError('Slot retained process or Job handles')
+        if self.directory is not None:
+            from shutil import rmtree
+            evidence['scratch_id'] = self.directory.name
+            while True:
+                try:
+                    rmtree(self.directory)
+                    break
+                except OSError as error:
+                    # Windows can retain a short-lived working-directory share after Job drain.
+                    if getattr(error, 'winerror', None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.05)
+            evidence['scratch_cleaned'] = True
 
 
 if __name__ == '__main__':
