@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scope-page"
+description = "Enables the scope_page command without any pre-configured scope."
+commands.allow = ["scope_page"]
+
+[[permission]]
+identifier = "deny-scope-page"
+description = "Denies the scope_page command without any pre-configured scope."
+commands.deny = ["scope_page"]

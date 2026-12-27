@@ -1,0 +1,18 @@
+{
+  "name": "respecth-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "@tauri-apps/api": "2.8.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.9",
+    "@types/react-dom": "19.1.7",
+    "typescript": "5.8.3",
+    "esbuild": "0.25.10",
+    "@tauri-apps/cli": "2.8.4"
+  }
+}

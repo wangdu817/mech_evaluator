@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-result-slice"
+description = "Enables the result_slice command without any pre-configured scope."
+commands.allow = ["result_slice"]
+
+[[permission]]
+identifier = "deny-result-slice"
+description = "Denies the result_slice command without any pre-configured scope."
+commands.deny = ["result_slice"]

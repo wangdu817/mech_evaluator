@@ -1,0 +1,41 @@
+{
+  "identifier": "default",
+  "description": "ReSpecTh local main window",
+  "local": true,
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-frame-ready",
+    "allow-choose-resource",
+    "allow-connect-workspace",
+    "allow-workspace-snapshot",
+    "allow-watch-events",
+    "allow-ack-events",
+    "allow-scope-page",
+    "allow-scope-summary",
+    "allow-draft-selection-page",
+    "allow-apply-draft",
+    "allow-check-plan",
+    "allow-plan-page",
+    "allow-start-run",
+    "allow-cancel-attempt",
+    "allow-skip-task",
+    "allow-save-project",
+    "allow-open-result",
+    "allow-result-slice",
+    "allow-score-result",
+    "allow-redraw-result",
+    "allow-compare-results",
+    "allow-open-project",
+    "allow-create-project",
+    "allow-create-simulation",
+    "allow-configure-draft",
+    "allow-preview-archive",
+    "allow-save-as-project",
+    "allow-export-project",
+    "allow-save-settings"
+  ]
+}

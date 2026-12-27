@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-redraw-result"
+description = "Enables the redraw_result command without any pre-configured scope."
+commands.allow = ["redraw_result"]
+
+[[permission]]
+identifier = "deny-redraw-result"
+description = "Denies the redraw_result command without any pre-configured scope."
+commands.deny = ["redraw_result"]

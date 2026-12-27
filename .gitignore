@@ -116,3 +116,5 @@ desktop/workbench/src-tauri/target/
 desktop/workbench/node_modules/
 desktop/workbench/dist/
 desktop/workbench/.cargo/
+!desktop/workbench/src/projects/
+!desktop/workbench/src/results/
