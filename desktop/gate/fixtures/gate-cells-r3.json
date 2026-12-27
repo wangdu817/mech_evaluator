@@ -1,0 +1,1084 @@
+[
+  {
+    "bucket": "B",
+    "group": "B2",
+    "item": "cold_start",
+    "layer": "win11-100",
+    "dataset": "startup_project",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B2",
+    "item": "cold_first_install",
+    "layer": "win11-100",
+    "dataset": "startup_project",
+    "minimum_samples": 1,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "filter",
+    "layer": "win11-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "filter",
+    "layer": "win11-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "filter_clear",
+    "layer": "win11-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "filter_clear",
+    "layer": "win11-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "scroll_frame",
+    "layer": "win11-100",
+    "dataset": "169",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "scroll_frame",
+    "layer": "win11-100",
+    "dataset": "10000",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "bulk_check",
+    "layer": "win11-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "bulk_check",
+    "layer": "win11-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "switch_simulation",
+    "layer": "win11-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "switch_simulation",
+    "layer": "win11-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "switch_result",
+    "layer": "win11-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "switch_result",
+    "layer": "win11-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "host_restart",
+    "layer": "win11-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "host_restart",
+    "layer": "win11-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A1",
+    "item": "host_force_kill",
+    "layer": "win11-100",
+    "dataset": "fixed_two_slot",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "cold_start",
+    "layer": "win11-150",
+    "dataset": "startup_project",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "cold_first_install",
+    "layer": "win11-150",
+    "dataset": "startup_project",
+    "minimum_samples": 1,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter",
+    "layer": "win11-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter",
+    "layer": "win11-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter_clear",
+    "layer": "win11-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter_clear",
+    "layer": "win11-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "scroll_frame",
+    "layer": "win11-150",
+    "dataset": "169",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "scroll_frame",
+    "layer": "win11-150",
+    "dataset": "10000",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "bulk_check",
+    "layer": "win11-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "bulk_check",
+    "layer": "win11-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_simulation",
+    "layer": "win11-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_simulation",
+    "layer": "win11-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_result",
+    "layer": "win11-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_result",
+    "layer": "win11-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_restart",
+    "layer": "win11-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_restart",
+    "layer": "win11-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_force_kill",
+    "layer": "win11-150",
+    "dataset": "fixed_two_slot",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "cold_start",
+    "layer": "win10-100",
+    "dataset": "startup_project",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "cold_first_install",
+    "layer": "win10-100",
+    "dataset": "startup_project",
+    "minimum_samples": 1,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter",
+    "layer": "win10-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter",
+    "layer": "win10-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter_clear",
+    "layer": "win10-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter_clear",
+    "layer": "win10-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "scroll_frame",
+    "layer": "win10-100",
+    "dataset": "169",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "scroll_frame",
+    "layer": "win10-100",
+    "dataset": "10000",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "bulk_check",
+    "layer": "win10-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "bulk_check",
+    "layer": "win10-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_simulation",
+    "layer": "win10-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_simulation",
+    "layer": "win10-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_result",
+    "layer": "win10-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_result",
+    "layer": "win10-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_restart",
+    "layer": "win10-100",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_restart",
+    "layer": "win10-100",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_force_kill",
+    "layer": "win10-100",
+    "dataset": "fixed_two_slot",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "cold_start",
+    "layer": "win10-150",
+    "dataset": "startup_project",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "cold_first_install",
+    "layer": "win10-150",
+    "dataset": "startup_project",
+    "minimum_samples": 1,
+    "r2_limits_ms": {
+      "p50": 5000,
+      "p95": 8000,
+      "single": 10000
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter",
+    "layer": "win10-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter",
+    "layer": "win10-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter_clear",
+    "layer": "win10-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "filter_clear",
+    "layer": "win10-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "scroll_frame",
+    "layer": "win10-150",
+    "dataset": "169",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "scroll_frame",
+    "layer": "win10-150",
+    "dataset": "10000",
+    "minimum_samples": 1000,
+    "r2_limits_ms": {
+      "p50": 17,
+      "p95": 33,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "bulk_check",
+    "layer": "win10-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "bulk_check",
+    "layer": "win10-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 80,
+      "p95": 200,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_simulation",
+    "layer": "win10-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_simulation",
+    "layer": "win10-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_result",
+    "layer": "win10-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "switch_result",
+    "layer": "win10-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 150,
+      "p95": 400,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_restart",
+    "layer": "win10-150",
+    "dataset": "169",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_restart",
+    "layer": "win10-150",
+    "dataset": "10000",
+    "minimum_samples": 100,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "B",
+    "group": "B1",
+    "item": "host_force_kill",
+    "layer": "win10-150",
+    "dataset": "fixed_two_slot",
+    "minimum_samples": 20,
+    "r2_limits_ms": {
+      "p50": 2000,
+      "p95": 5000,
+      "single": null
+    }
+  },
+  {
+    "bucket": "A",
+    "group": "A7",
+    "item": "memory_rows10000",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A7",
+    "item": "memory_two_slots",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A7",
+    "item": "memory_growth",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A7",
+    "item": "sustained_handles",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A2",
+    "item": "native_filter_169",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A2",
+    "item": "native_filter_10000",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A3",
+    "item": "gui_six_zero_three",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A3",
+    "item": "out_of_order_render_100",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A4",
+    "item": "desktop_cli_writes_20",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A4",
+    "item": "archived_A_all_B_states",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A4",
+    "item": "zero_environment_probes",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A5",
+    "item": "running_A_l1_kill_resume_no_gaps",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A5",
+    "item": "job_forced_teardown_and_neighbor",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A6",
+    "item": "retired_token_port_replacement",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A6",
+    "item": "redirect_and_system_pac",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A8",
+    "item": "system_light_dark_first_frame",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A8",
+    "item": "windows_11_mica",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "A",
+    "group": "A8",
+    "item": "windows_11_high_contrast",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "B",
+    "group": "B3",
+    "item": "second_monitor_and_dpi",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "B",
+    "group": "B4",
+    "item": "clean_offline_vm",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "B",
+    "group": "B5",
+    "item": "streamlit_crossover",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  },
+  {
+    "bucket": "B",
+    "group": "B6",
+    "item": "journal_output_qualification",
+    "layer": null,
+    "dataset": null,
+    "minimum_samples": null,
+    "r2_limits_ms": null
+  }
+]

@@ -111,3 +111,8 @@ desktop/gate/src-tauri/target/
 desktop/gate/node_modules/
 desktop/gate/dist/
 desktop/gate/.cargo/
+desktop/workbench/target/
+desktop/workbench/src-tauri/target/
+desktop/workbench/node_modules/
+desktop/workbench/dist/
+desktop/workbench/.cargo/

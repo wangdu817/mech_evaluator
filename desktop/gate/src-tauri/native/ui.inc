@@ -1,0 +1,64 @@
+
+#include <shobjidl.h>
+#include <objbase.h>
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "uuid.lib")
+
+int gate_choose_path(uintptr_t window, int folder, wchar_t *result, unsigned capacity) {
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(init)) return -1;
+    IFileOpenDialog *dialog = NULL;
+    IShellItem *selected = NULL;
+    wchar_t *filename = NULL;
+    int status = -1;
+    HRESULT hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                                  &IID_IFileOpenDialog, (void **)&dialog);
+    if (FAILED(hr)) goto finish;
+    FILEOPENDIALOGOPTIONS options = 0;
+    hr = dialog->lpVtbl->GetOptions(dialog, &options);
+    if (SUCCEEDED(hr)) hr = dialog->lpVtbl->SetOptions(dialog, options | FOS_FORCEFILESYSTEM |
+        FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    if (FAILED(hr)) goto finish;
+    if (!folder) {
+        COMDLG_FILTERSPEC selection = {L"ReSpecTh (.ptresult.zip)", L"*.ptresult.zip"};
+        if (FAILED(dialog->lpVtbl->SetFileTypes(dialog, 1, &selection))) goto finish;
+    }
+    hr = dialog->lpVtbl->Show(dialog, (HWND)window);
+    if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) { status = 0; goto finish; }
+    if (FAILED(hr) || FAILED(dialog->lpVtbl->GetResult(dialog, &selected)) ||
+        FAILED(selected->lpVtbl->GetDisplayName(selected, SIGDN_FILESYSPATH, &filename))) goto finish;
+    size_t length = wcslen(filename);
+    if (length >= capacity) goto finish;
+    memcpy(result, filename, (length + 1) * sizeof(wchar_t));
+    status = (int)length;
+finish:
+    CoTaskMemFree(filename);
+    if (selected) selected->lpVtbl->Release(selected);
+    if (dialog) dialog->lpVtbl->Release(dialog);
+    CoUninitialize();
+    return status;
+}
+
+int gate_confirm_exit(uintptr_t window) {
+    return MessageBoxW((HWND)window, L"退出工作台会丢弃未应用的本地编辑。后台 L2 和计算继续运行。\n确认退出前端？",
+                       L"ReSpecTh · 退出前端", MB_ICONQUESTION | MB_OKCANCEL | MB_DEFBUTTON2) == IDOK;
+}
+
+void gate_appearance(int *theme, int *mica, unsigned char *rgb) {
+    HIGHCONTRASTW high = {sizeof(high)};
+    BOOL contrast_known = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof high, &high, 0);
+    int contrast = contrast_known && (high.dwFlags & HCF_HIGHCONTRASTON);
+    const wchar_t *personalize = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    DWORD light = 1, allowed = 0, length = sizeof(DWORD);
+    RegGetValueW(HKEY_CURRENT_USER, personalize, L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &length);
+    length = sizeof(DWORD);
+    RegGetValueW(HKEY_CURRENT_USER, personalize, L"EnableTransparency", RRF_RT_REG_DWORD, NULL, &allowed, &length);
+    typedef LONG (WINAPI *VersionFunction)(OSVERSIONINFOW *);
+    VersionFunction get_version = (VersionFunction)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    OSVERSIONINFOW version = {sizeof(version)};
+    int supported = get_version && get_version(&version) == 0 && version.dwBuildNumber >= 22621;
+    *theme = contrast ? 2 : light ? 0 : 1;
+    *mica = supported && contrast_known && !contrast && allowed && !GetSystemMetrics(SM_REMOTESESSION);
+    COLORREF color = contrast ? GetSysColor(COLOR_WINDOW) : light ? RGB(243, 243, 243) : RGB(32, 32, 32);
+    rgb[0] = GetRValue(color); rgb[1] = GetGValue(color); rgb[2] = GetBValue(color);
+}
