@@ -86,7 +86,7 @@ h1,h2,h3,p{margin:0}h2{font-size:16px}h3{font-size:15px}small,.muted{color:var(-
 .queue-bar{height:35px;flex-shrink:0;padding:0 12px;display:flex;align-items:center;gap:10px;white-space:nowrap}
 .queue-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,36%);overflow:hidden;padding:0 12px 8px;gap:12px}
 .queue-items,.cause{overflow:auto;background:var(--surface);border:1px solid var(--line);padding:6px 9px}.queue-items button{display:block;margin-bottom:4px}
-.notice{overflow:hidden;text-overflow:ellipsis}.fault-toast{position:absolute;right:18px;bottom:44px;max-width:560px;padding:7px 10px;border:1px solid var(--line);border-left:3px solid var(--danger);background:var(--raised);box-shadow:var(--shadow);z-index:1}
+.notice{overflow:hidden;text-overflow:ellipsis}.queue-fault{color:var(--danger)}
 .plan-view,.empty{padding:20px;overflow:auto}.plan-view p,.empty p{margin:9px 0}.button-line,.plan-counters{display:flex;gap:7px;margin:10px 0;flex-wrap:wrap}
 .result-row{display:block;margin:7px 0}.result-row[aria-pressed=true]{background:var(--selection)}
 .tasks{width:100%;border-collapse:collapse;margin:10px 0;text-align:left}.tasks th,.tasks td{border-bottom:1px solid var(--line);padding:6px 8px}
@@ -178,3 +178,37 @@ dialog::backdrop{background:#161e2c69}.dialog-header{min-height:52px;padding:0 1
 .grid-accounting thead tr{height:28px}
 .grid-accounting small{display:block;color:var(--muted);font-weight:400}
 .grid-accounting details summary{cursor:pointer}
+.solver-tab:not([hidden]){display:flex;min-height:0;flex:1}
+.solver-view{flex:1;min-width:0;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.solver-view>*,.solver-preview>*{flex-shrink:0}
+.solver-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.solver-backends{border:1px solid var(--line);border-radius:5px;margin:0;padding:3px 10px 8px;display:flex;flex-wrap:wrap;gap:4px 16px}
+.solver-backends legend{padding:0 5px;font-weight:600}.solver-backends input{min-height:0;margin:0 6px 0 1px;vertical-align:middle;accent-color:var(--accent)}
+.solver-controls label{display:flex;align-items:center;gap:5px}.solver-controls input{width:6em}
+.solver-install,.solver-gate{padding:7px 9px;border:1px solid var(--line);border-radius:5px;background:var(--header)}
+.solver-diagnostics{display:grid;grid-template-columns:minmax(180px,1fr) minmax(118px,.57fr) minmax(430px,2.3fr);gap:8px}
+.solver-environment,.solver-permit,.solver-matrix,.solver-preview{border:1px solid var(--line);border-radius:5px;padding:8px 10px;min-width:0}
+.solver-environment,.solver-permit,.solver-matrix{display:flex;flex-direction:column;gap:5px}
+.solver-diagnostics:has(>.solver-permit:last-child){grid-template-columns:minmax(180px,1fr) minmax(118px,.57fr)}
+.solver-environment code,.solver-details code,.solver-reason,.solver-digest{overflow-wrap:anywhere}
+.solver-reason{display:block}
+.solver-details summary{cursor:pointer}.solver-details ul{margin:2px 0;padding-inline-start:17px}
+.solver-table-wrap{overflow-x:auto}.solver-matrix table{width:100%;border-collapse:collapse;text-align:left}
+.solver-matrix :is(th,td){border-bottom:1px solid var(--line);padding:2px 5px;vertical-align:middle}
+.solver-matrix thead{background:var(--header);white-space:nowrap}
+.solver-matrix tbody :is(th,td)>small{display:block;font-weight:400;line-height:1.2}
+.solver-matrix td:nth-child(3),.solver-gate span{color:var(--warn)}
+.solver-warning{color:var(--danger)}
+.solver-preview{display:flex;flex-direction:column;gap:7px}
+.solver-files>div{display:flex;align-items:center;gap:4px;max-width:100%}
+.solver-files span{max-width:135px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.solver-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:5px 8px}
+.solver-values label{display:grid;gap:2px}.solver-values input{width:100%;font-variant-numeric:tabular-nums}
+.solver-compose label{display:flex;gap:5px;align-items:center}.solver-compose input{width:14em}
+.solver-receipt{display:grid;gap:3px}.solver-receipt>strong{color:var(--okay)}
+.solver-receipt pre{margin:3px 0;padding:6px 8px;max-height:132px;overflow:auto;background:var(--header);border:1px solid var(--line)}
+@media(max-width:1060px){
+  .solver-diagnostics{grid-template-columns:minmax(180px,1fr) minmax(118px,.57fr)}
+  .solver-matrix{grid-column:1/-1}
+}
+@media(max-width:650px){.tabs{overflow-x:auto}.solver-diagnostics{grid-template-columns:1fr}}

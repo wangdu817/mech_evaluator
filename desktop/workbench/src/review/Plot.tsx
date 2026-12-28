@@ -144,7 +144,7 @@ function Graph({lines,unitX,unitY,scan,log,legend,zoom,onZoom,onInspect}:ChartPr
                 const inspect=()=>onInspect?.({...point,failure_reason:reason},label);
                 return <g key={i} data-point role="button" aria-label={caption} tabIndex={0} onClick={inspect}
                   onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspect();}}}>
-                  <text x={x(xx)} y={yMax-3} fill={color}>×</text><title>{caption}</title>
+                  <text x={x(xx)} y={yMax-10} fill={color} fontSize={21} fontWeight={600} textAnchor="middle">×</text><title>{caption}</title>
                 </g>;
               }
               return null;
@@ -341,7 +341,8 @@ export function Plot({result,session,live,full,onFull,progress,onFault,onDerived
       <span className="spacer"/><span className="muted">{summary}</span>
     </div>}
     <div className="plot-info">
-      <h1>{base?species(base)+' · '+(base.identity.quantity==='composition'?'组分分布':String(base.identity.quantity)):'数值结果'}</h1>
+      <h1>{base?(base.identity.quantity==='composition'?species(base)+' · 组分分布':species(base)===base.identity.quantity
+        ?species(base):species(base)+' · '+String(base.identity.quantity)):'数值结果'}</h1>
       <span>{mode==='publish'?'同工况点线同色':'实验观测与模拟预测'}</span>
       <span className="muted">{full?summary+' · ':''}{methods?methods+' · ':''}抽稀仅用于屏幕预览，科学计算和导出使用完整数据</span>
       <span className="spacer"/><span className="muted">冻结观测 {loaded?.denominator.required_observations??'—'} · 只读</span>

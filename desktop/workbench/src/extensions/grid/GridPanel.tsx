@@ -172,10 +172,9 @@ export function GridPanel({session,simulation,disabled,pendingSelection,onApply,
           <td>{row.points_before} → {before?.points_after??'—'} → {after?.points_after??'—'}<small>选中 {row.selected_rows} 行 · 拟议新增 {after?.added??0} 点</small></td>
           <td>{audit?<details><summary>{audit.status==='reported'?('预算 '+audit.budget+' · 未用 '+audit.unused_budget+
               ' · 锚点 '+audit.anchors):'加密审计未生成'}</summary>
-            <small>物理组 {audit.physical_groups} · T10 实际生成 {audit.emitted}</small>
-            {Object.entries(audit.reasons).map(([reason,count])=><div key={reason}>{reasons[reason]??reason} · {count}</div>)}
+            <small>物理组 {audit.physical_groups} · 实际新增 {audit.emitted}</small>
+            {Object.entries(audit.reasons).map(([reason,count])=><div key={reason}>{reasons[reason]??'其他取舍'} · {count}</div>)}
             {audit.rounds.map(round=><div key={round.round}>第 {round.round} 轮 · 候选 {round.generated} · 去重后 {round.deduped} · 保留 {round.kept}</div>)}
-            {audit.messages.map(message=><small key={message}>{message}</small>)}
           </details>:<span>{after?.mode==='off'?'关闭':'旧模式'}</span>}</td>
           <td>{before?showCounts(before.totals):'—'}<small>{after?showCounts(after.totals):'—'}</small></td>
         </tr>;

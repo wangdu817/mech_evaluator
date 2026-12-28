@@ -94,6 +94,11 @@ impl Workspace {
         let key = hex::encode(Sha256::digest(format!("{volume}:{id}")));
         Ok(Self { root, runtime, key, rpc_pool: Arc::default() })
     }
+    pub fn solver_preference(&self) -> Result<PathBuf, Fault> {
+        private_identity(&self.runtime)?;
+        Ok(self.runtime.join("workbench-chemkin-cli.json"))
+    }
+
     pub fn resource_ref(&self, path: &Path) -> Result<String, Fault> {
         let base = self.root.canonicalize().map_err(|_| invalid("Workspace is unavailable"))?;
         let target = path.canonicalize().map_err(|_| invalid("Selected resource unavailable"))?;

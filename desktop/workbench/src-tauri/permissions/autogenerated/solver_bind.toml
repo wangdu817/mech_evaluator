@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-solver-bind"
+description = "Enables the solver_bind command without any pre-configured scope."
+commands.allow = ["solver_bind"]
+
+[[permission]]
+identifier = "deny-solver-bind"
+description = "Denies the solver_bind command without any pre-configured scope."
+commands.deny = ["solver_bind"]

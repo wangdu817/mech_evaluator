@@ -5,7 +5,7 @@
 #pragma comment(lib, "uuid.lib")
 
 int gate_choose_path(uintptr_t window, int kind, wchar_t *result, unsigned capacity) {
-    const int folder = kind == 1;
+    const int folder = kind == 1 || kind == 4;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (FAILED(init)) return -1;
     IFileOpenDialog *dialog = NULL;
@@ -20,10 +20,20 @@ int gate_choose_path(uintptr_t window, int kind, wchar_t *result, unsigned capac
     if (SUCCEEDED(hr)) hr = dialog->lpVtbl->SetOptions(dialog, options | FOS_FORCEFILESYSTEM |
         FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     if (FAILED(hr)) goto finish;
+    const wchar_t *title = NULL;
+    if (kind == 4) title = L"选择本机 Chemkin 安装目录";
+    if (kind == 5) title = L"选择 Chemkin 反应器以定位安装";
+    if (kind == 6) title = L"选择原生 Chemkin 气相机理";
+    if (kind == 7) title = L"选择原生 Chemkin 数据文件";
+    if (title && FAILED(dialog->lpVtbl->SetTitle(dialog, title))) goto finish;
     if (!folder) {
         COMDLG_FILTERSPEC selection = {L"ReSpecTh (.ptresult.zip)", L"*.ptresult.zip"};
         if (kind == 2) selection = (COMDLG_FILTERSPEC){L"ReSpecTh XML", L"*.xml"};
         if (kind == 3) selection = (COMDLG_FILTERSPEC){L"Cantera YAML", L"*.yaml;*.yml"};
+        if (kind == 5) selection = (COMDLG_FILTERSPEC){L"Chemkin 反应器",
+            L"CKReactorGenericClosed.exe;CKReactorGenericPSR.exe;CKReactorFreelyPropagatingFlame.exe;CKReactorBurnerStabilizedFlame.exe"};
+        if (kind == 6) selection = (COMDLG_FILTERSPEC){L"Chemkin 机理", L"*.inp"};
+        if (kind == 7) selection = (COMDLG_FILTERSPEC){L"Chemkin 数据", L"*.*"};
         if (FAILED(dialog->lpVtbl->SetFileTypes(dialog, 1, &selection))) goto finish;
     }
     hr = dialog->lpVtbl->Show(dialog, (HWND)window);

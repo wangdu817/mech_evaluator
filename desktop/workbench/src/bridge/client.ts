@@ -1,5 +1,7 @@
 import type {ArchivePreview,ProjectPage,ProjectReceipt,SaveScope} from '../projects/model';
 import type {GridChange,GridPreview,GridSettings} from '../extensions/grid';
+import type {Backend,BindingChoice,InstallationBinding,SolverChange,SolverDoctor,SolverPreview,SolverSettings,
+  PreviewRequest,SolverPurpose} from '../extensions/solvers';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -12,7 +14,7 @@ export type Node = {
 export type Project = { project_id:string; name:string; logical_revision:string; latest_revision:string };
 export type Simulation = {
   project_id:string; simulation_id:string; edit_seq:number; expected_revision:number;
-  logical_revision:string; scope_version:string; draft_ref:string; plan_id:string|null;
+  logical_revision:string; scope_version:string; draft_ref:string; plan_id:string|null; backend?:Backend;
 };
 export type Totals = Record<'T'|'H'|'F'|'B'|'Q',number>;
 export type Attempt = {
@@ -91,10 +93,12 @@ const key = () => crypto.randomUUID();
 const projectVersion = (project:Project) => ({project_id:project.project_id,expected_revision:project.logical_revision});
 const simIds = (sim:Simulation) => ({project_id:sim.project_id, simulation_id:sim.simulation_id});
 const simWrite = (sim:Simulation) => ({...simIds(sim),expected_revision:sim.expected_revision});
+const solverScope = (session:string,sim:Simulation) => ({session,simulation:simWrite(sim),
+  edit_seq:sim.edit_seq,draft_ref:sim.draft_ref});
 
 export const api = {
   frame: (epoch:string) => call<void>('frame_ready',{epoch,ready:true}),
-  choose: (purpose:'workspace'|'result_file'|'result_directory'|'dataset'|'mechanism', session?:string) =>
+  choose: (purpose:'workspace'|'result_file'|'result_directory'|'dataset'|'mechanism'|SolverPurpose, session?:string) =>
     call<Resource|null>('choose_resource',{purpose,session}),
   connect: (resource?:string) =>
     call<{session:string;workspace_id:string;snapshot:Snapshot;trusted_ack:string|null}>('connect_workspace',{resource}),
@@ -129,9 +133,16 @@ export const api = {
   gridPreview: (session:string,sim:Simulation,change:GridChange,cursor:string|null=null) =>
     call<GridPreview>('grid_preview',{scope:{session,simulation:simWrite(sim),edit_seq:sim.edit_seq,draft_ref:sim.draft_ref},
       change,cursor}),
-  apply: (session:string,sim:Simulation,edit_seq:number,rows:RowRef[],mechanism_ids:string[],grid_change?:GridChange) =>
+  solverSettings: (session:string,sim:Simulation) => call<SolverSettings>('solver_settings',solverScope(session,sim)),
+  solverBind: (session:string,choice:BindingChoice) => call<InstallationBinding>('solver_bind',{session,choice}),
+  solverDoctor: (session:string,sim:Simulation,backend:Backend,version?:string) =>
+    call<SolverDoctor>('solver_doctor',{scope:solverScope(session,sim),backend,version}),
+  solverPreview: (session:string,sim:Simulation,preview:PreviewRequest) =>
+    call<SolverPreview>('solver_preview',{scope:solverScope(session,sim),...preview}),
+  apply: (session:string,sim:Simulation,edit_seq:number,rows:RowRef[],mechanism_ids:string[],grid_change?:GridChange,
+      solver_change?:SolverChange) =>
     call<Simulation>('apply_draft',{session,intent:key(),simulation:simWrite(sim),edit_seq,base_ref:sim.draft_ref,
-      rows,mechanism_ids,grid_change}),
+      rows,mechanism_ids,grid_change,solver_change}),
   check: (session:string,sim:Simulation,edit_seq:number) =>
     call<PlanHead>('check_plan',{session,intent:key(),simulation:simWrite(sim),edit_seq}),
   tasks: (session:string,plan:PlanKey,cursor:string|null=null) =>

@@ -7,7 +7,10 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Purpose { Workspace, ResultFile, ResultDirectory, Dataset, Mechanism }
+pub(crate) enum Purpose {
+    Workspace, ResultFile, ResultDirectory, Dataset, Mechanism,
+    SolverInstallation, SolverReactor, PreviewMechanism, PreviewThermo, PreviewTransport,
+}
 
 #[derive(Clone)]
 pub struct Resource {
@@ -42,6 +45,10 @@ pub fn choose_resource(window: WebviewWindow, host: State<'_, Host>, input: Choo
         Purpose::ResultFile => 0,
         Purpose::Dataset => 2,
         Purpose::Mechanism => 3,
+        Purpose::SolverInstallation => 4,
+        Purpose::SolverReactor => 5,
+        Purpose::PreviewMechanism => 6,
+        Purpose::PreviewThermo | Purpose::PreviewTransport => 7,
     })? else { return Ok(None) };
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("已选资源").to_owned();
     let handle = Uuid::new_v4().simple().to_string();
@@ -140,9 +147,9 @@ pub async fn scope_summary(window: WebviewWindow, host: State<'_, Host>, input: 
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Simulation { project_id: String, simulation_id: String, expected_revision: u64 }
+pub(crate) struct Simulation { project_id: String, simulation_id: String, expected_revision: u64 }
 impl Simulation {
-    fn identities(self) -> Identities {
+    pub(crate) fn identities(self) -> Identities {
         Identities { project_id: Some(self.project_id), simulation_id: Some(self.simulation_id),
             expected_revision: Some(json!(self.expected_revision)), ..Default::default() }
     }
@@ -163,6 +170,7 @@ impl PlanKey {
 pub struct ApplyInput {
     session: String, intent: String, simulation: Simulation, edit_seq: u64, base_ref: String,
     rows: Vec<RowRef>, mechanism_ids: Vec<String>, grid_change: Option<GridChange>,
+    solver_change: Option<crate::solver::SolverChange>,
 }
 
 #[tauri::command]
@@ -175,7 +183,9 @@ pub async fn apply_draft(window: WebviewWindow, host: State<'_, Host>, input: Ap
     let current = host.session(&window, &input.session)?;
     write_gate(&host, &input.session, &input.intent)?;
     blocking(move || {
-        let settings = input.grid_change.map_or_else(|| json!({}), |change| json!({"grid_change": change}));
+        let mut settings = json!({});
+        if let Some(change) = input.grid_change { settings["grid_change"] = json!(change); }
+        if let Some(change) = input.solver_change { settings["solver_change"] = json!(change); }
         let registered_draft = json!({"base_ref":input.base_ref,"rows":input.rows,
                                     "mechanism_ids":input.mechanism_ids,"settings":settings});
         let serialized = serde_json::to_string(&registered_draft)

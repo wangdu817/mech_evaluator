@@ -201,6 +201,8 @@ class WorkspaceBusiness:
             "scope.page": self.scope_page, "scope.summary": self.scope_summary, "plan.page": self.plan_page,
             "draft.status": self.draft_status, "draft.selection.page": self.draft_selection_page,
             "grid.settings": self.grid_settings, "grid.preview": self.grid_preview,
+            "solver.settings": self.solver_settings, "solver.doctor": self.solver_doctor,
+            "solver.preview": self.solver_preview,
             "result.slice": self.result_slice, "result.compare": self.result_compare,
             "result.inspect": self.result_inspect, "result.files": self.result_files,
             "attempt.status": self.attempt_status, "receipt.get": self.receipt_get,
@@ -286,7 +288,9 @@ class WorkspaceBusiness:
             "simulations": [{"project_id": sim["project_id"], "simulation_id": sim["simulation_id"],
                              "edit_seq": sim["edit_seq"], "expected_revision": sim["revision"],
                              "logical_revision": sim["logical_revision"], "plan_id": sim.get("latest_plan"),
-                             "scope_version": sim["scope_version"], "draft_ref": sim["draft_ref"]}
+                             "scope_version": sim["scope_version"], "draft_ref": sim["draft_ref"],
+                             "backend": (sim["planner"].get("draft") or [{}])[0]
+                             .get("solver", {}).get("backend", "cantera")}
                             for sim in sims[:64]],
             "simulation_count": len(sims), "active_attempt_count": len(active),
             "active_attempts": [attempt_head(entry) for entry in active[:64]],
@@ -389,7 +393,7 @@ class WorkspaceBusiness:
                 entry["path"] = str(self._resource(entry["path"], "selector", exists=True))
         solver = data.get("solver", {})
         if "_backend_runtime" in solver or any(name in solver.get("chemkin", {})
-                                                for name in ("ansys_dir", "executable", "license")):
+                                                for name in ("ansys_dir", "executable", "license")) or "location" in solver.get("chemkin_cli", {}):
             invalid("solver", "Runtime settings are assigned by the local service")
         if data.get("figure"):
             data["figure"].pop("output", None)
@@ -436,13 +440,19 @@ class WorkspaceBusiness:
         data = config.to_dict()
         settings = draft.get("settings", {})
         if not isinstance(settings, dict) or settings.keys() - {
-                "solver", "grid", "grid_change", "figure", "scoring", "workers", "flame_workers", "task_timeout_seconds"}:
+                "solver", "solver_change", "grid", "grid_change", "figure", "scoring", "workers",
+                "flame_workers", "task_timeout_seconds"}:
             invalid("settings", "Settings delta contains an unsupported field")
         if "grid_change" in settings:
             if "grid" in settings:
                 invalid("grid_change", "Supply only one grid update")
             data = self._grid_change(config, settings["grid_change"]).to_dict()
             settings = {name: value for name, value in settings.items() if name != "grid_change"}
+        if "solver_change" in settings:
+            if "solver" in settings:
+                invalid("solver_change", "Supply only one solver update")
+            settings = {**settings, "solver": self._solver_change(config, settings["solver_change"])}
+            del settings["solver_change"]
         data.update(settings, schema_version=2, selector=selector)
         return config_wire(data, self.root)
 
@@ -491,7 +501,7 @@ class WorkspaceBusiness:
             draft = data["draft"]
         planner = PlanService.restore(sim.get("planner", {}), simulation_id=sim["simulation_id"])
         if (isinstance(draft, dict) and isinstance(draft.get("settings"), dict)
-                and "grid_change" in draft["settings"] and seq == sim["edit_seq"]):
+                and {"grid_change", "solver_change"} & draft["settings"].keys() and seq == sim["edit_seq"]):
             conflict("PlanStale", "edit_seq", sim["edit_seq"] + 1, seq, "draft")
         config = self._config(self._draft_config(draft, sim, planner))
         planner.apply(config, edit_seq=seq, revision=sim["revision"])
@@ -505,7 +515,8 @@ class WorkspaceBusiness:
         if ref:
             del parts[ref]
         return {"draft_ref": draft_ref, "edit_seq": seq, "expected_revision": sim["revision"],
-                "logical_revision": sim["logical_revision"], "scope_version": scope_version}
+                "logical_revision": sim["logical_revision"], "scope_version": scope_version,
+                "backend": config.solver["backend"]}
 
     def draft_status(self, request, state):
         payload(request)
@@ -562,6 +573,158 @@ class WorkspaceBusiness:
         version = digest([data["draft_ref"], data["change"], comparison, rows])
         return {**public_data(comparison), **page(rows, version, data, budget=MAX_BODY - 8192),
                 "draft_ref": data["draft_ref"], "edit_seq": data["edit_seq"]}
+
+    @staticmethod
+    def _solver_change(config, change):
+        from .backends.config import validate_backend_config
+
+        if not isinstance(change, dict) or change.keys() != {"backend", "options"}:
+            invalid("solver_change", "Expected a backend and portable options")
+        backend, options = change["backend"], change["options"]
+        allowed = {"version", "max_workers", "timeout_seconds"}
+        if backend == "chemkin_cli":
+            allowed |= {"retain_raw"}
+        if not isinstance(options, dict) or options.keys() - allowed or (backend == "cantera" and options):
+            invalid("solver_change", "Unexpected solver options")
+        solver = deepcopy(config.solver)
+        solver["backend"] = backend
+        if backend in ("chemkin", "chemkin_cli"):
+            solver[backend] = options
+        try:
+            return validate_backend_config(solver, config.dataset_configs)
+        except (TypeError, ValueError, OverflowError) as error:
+            invalid("solver_change", public_data(str(error)))
+
+    @staticmethod
+    def _require_solver_production(config):
+        if config.solver["backend"] == "chemkin_cli":
+            # T12a has no production-qualified cell or verified permit. T14 must
+            # bind both to the actual build, input type and models in the plan.
+            raise WorkspaceError("NotAvailable", phase="plan", field="solver.backend",
+                                 reason="t14_qualification_missing · HOLD")
+
+    def solver_settings(self, request, state):
+        from .backends.chemkin_cli.capabilities import capability_matrix
+        from .models import DEFAULT_SOLVER
+
+        data = payload(request, ("edit_seq", "draft_ref"))
+        _, config = self._grid_context(request, state, data)
+        return {"edit_seq": data["edit_seq"], "draft_ref": data["draft_ref"],
+                "backend": config.solver["backend"],
+                "matrix": capability_matrix({}, "not_probed"),
+                "numerics": {name: config.solver.get(name, DEFAULT_SOLVER[name]) for name in ("atol", "rtol")},
+                **{backend: {key: value for key, value in config.solver.get(backend, {}).items()
+                             if key in {"version", "max_workers", "timeout_seconds", "retain_raw"}}
+                   for backend in ("chemkin", "chemkin_cli")}}
+
+    @staticmethod
+    def _solver_diagnosis(backend, version, location):
+        from .backends.config import validate_backend_config
+
+        options = {} if version is None else {"version": version}
+        if not isinstance(backend, str) or backend not in ("cantera", "chemkin", "chemkin_cli"):
+            invalid("backend", "Unknown solver backend")
+        if backend != "chemkin_cli" and location is not None:
+            invalid("installation", "This selection is reserved for the local command-line backend")
+        solver = {"backend": backend}
+        if backend != "cantera":
+            solver[backend] = options
+        try:
+            validate_backend_config(solver)
+        except (TypeError, ValueError) as error:
+            invalid("version", str(error))
+
+        if backend == "chemkin_cli":
+            from .backends.chemkin_cli import doctor_chemkin_cli
+            if location is not None:
+                options["location"] = location
+            return doctor_chemkin_cli(options)
+
+        if backend == "cantera":
+            return {"backend": backend, "code": "ok", "reason": "ansys_not_required",
+                    "license_status": "not_applicable"}
+        # Probe metadata and files only. Legacy doctor() imports the commercial
+        # runtime in a child and can consume a permit.
+        from importlib.metadata import PackageNotFoundError, version as package_version
+        import os
+
+        try:
+            package = package_version("ansys-chemkin-core")
+        except PackageNotFoundError:
+            package = None
+        wanted = version or os.environ.get("PYCK_CHEMKIN_VER")
+        installed = []
+        for key, value in os.environ.items():
+            match = re.fullmatch(r"ANSYS([0-9]+)_DIR", key, flags=re.IGNORECASE)
+            if match and value:
+                version_code = match[1]
+                home = Path(value)
+                platform = "chemkin.win64" if os.name == "nt" else "chemkin.linuxx8664"
+                ready = home.is_dir() and (home.parent / "reaction" / platform).is_dir()
+                installed.append({"actual_version": version_code, "source": key, "files_present": ready})
+        installed.sort(key=lambda row: int(row["actual_version"]), reverse=True)
+        selected = next((item for item in installed if wanted in (None, item["actual_version"])), None)
+        if package is None:
+            code, reason = "package_missing", "ansys-chemkin-core"
+        elif not re.match(r"^0\.2(?:\.|$)", package):
+            code, reason = "package_version", "pychemkin_0_2_required"
+        elif wanted and not selected and any(item["files_present"] for item in installed):
+            code, reason = "version_mismatch", "requested_installation_missing"
+        elif not selected or not selected["files_present"]:
+            code, reason = "installation_missing", "ansys_runtime_missing"
+        else:
+            code, reason = "ok", "metadata_only"
+        return {"backend": backend, "code": code, "reason": reason, "package_version": package,
+                "requested_version": wanted, "actual_version": selected["actual_version"] if selected else None,
+                "candidates": installed, "license_status": "unknown", "environment_initialized": False}
+
+    def solver_doctor(self, request, state):
+        data = payload(request, ("edit_seq", "draft_ref", "backend"), ("version", "installation"))
+        self._grid_context(request, state, data)
+        location = data.get("installation")
+        if location is not None and (not isinstance(location, str) or not Path(location).is_absolute()):
+            invalid("installation", "Expected a native local installation selection")
+        return public_data(self._solver_diagnosis(data["backend"], data.get("version"), location))
+
+    def solver_preview(self, request, state):
+        from .backends.chemkin_cli import preview_chemkin_cli_inputs
+        from .workspace_identity import _private_directory, scratch_directory
+
+        data = payload(request, ("edit_seq", "draft_ref", "model", "version", "build_id",
+                                 "parameters", "mechanism", "thermo"), ("installation", "transport"))
+        _, config = self._grid_context(request, state, data)
+        location = data.get("installation")
+        if location is not None and (not isinstance(location, str) or not Path(location).is_absolute()):
+            invalid("installation", "Expected a native local installation selection")
+        report = self._solver_diagnosis("chemkin_cli", data["version"], location)
+        model = data["model"]
+        cells = report["capabilities"]
+        if not isinstance(model, str) or model not in cells:
+            return {"code": "unsupported_model", "reason": "unknown_model"}
+        if report["code"] not in ("ok", "installation_missing") or not cells[model]["files_present"]:
+            return {"code": report["code"], "reason": report["reason"]}
+        if report["actual_version"] != data["version"] or report["build_id"] != data["build_id"]:
+            return {"code": "version_mismatch", "reason": "installation_changed_since_detection"}
+
+        paths = {}
+        for field in ("mechanism", "thermo", "transport"):
+            value = data.get(field)
+            if value is None and field == "transport":
+                continue
+            if (not isinstance(value, str) or not Path(value).is_absolute()
+                    or value.startswith(("\\\\", "//"))):
+                invalid(field, "Expected a native local input selection")
+            paths[field] = Path(value)
+        # The adapter only reads the sources and generates fixed-name copies.
+        # The entire preview workspace is discarded after returning the receipt.
+        with scratch_directory(prefix="svp-", internal_path="svp-12345678/p/ckp-12345678/reactor.inp") as folder:
+            private_copy_root = _private_directory(Path(folder) / "p")
+            result = preview_chemkin_cli_inputs(
+                model=model, version=report["actual_version"], parameters=data["parameters"],
+                **paths, scratch_root=private_copy_root, protected_roots=(self.root, config.output))
+        result.pop("preview_id", None)
+        result.pop("cleanup_id", None)
+        return public_data(result)
 
     def draft_selection_page(self, request, state):
         fields = ("edit_seq", "draft_ref", "scope_version", "project_revision")
@@ -792,6 +955,7 @@ class WorkspaceBusiness:
             invalid("source_ref", "Start has no source attempt")
         planner = PlanService.restore(sim["planner"], simulation_id=sim["simulation_id"])
         config = planner._draft[0]
+        self._require_solver_production(config)
         if prior and operation != "recompute" and Path(config.output) != Path(prior["output"]):
             invalid("source_ref", "Attempt refers to a different output")
         if any(rule["output"] == config.output and rule["phase"] in _ACTIVE
@@ -864,6 +1028,7 @@ class WorkspaceBusiness:
         data = payload(request, ("edit_seq",))
         key, sim, record, planner, plan, config = self._find_plan(request, txn.state)
         seq = self._edit_seq(data, sim)
+        self._require_solver_production(config)
         operation = request.method.split(".")[1]
         if record["operation"] != operation:
             conflict("PlanStale", "operation", record["operation"], operation)

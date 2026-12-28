@@ -10,6 +10,10 @@ draft_selection_page
 apply_draft
 grid_settings
 grid_preview
+solver_settings
+solver_bind
+solver_doctor
+solver_preview
 check_plan
 plan_page
 start_run

@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)] [string] $Stage)
 $ErrorActionPreference = 'Stop'
 $staging = (Resolve-Path -LiteralPath $Stage).Path
-if ($staging -notmatch '^E:\\ptwork\\runs\\t(?:09|11)-[a-z0-9-]+$') { throw 'Dedicated short test root required' }
+if ($staging -notmatch '^E:\\ptwork\\runs\\t(?:09|11|12b)-[a-z0-9-]+$') { throw 'Dedicated short test root required' }
 $env:TEMP = "$staging\temp"
 $env:TMP = $env:TEMP
 $frontend = Join-Path $staging 'frontend'

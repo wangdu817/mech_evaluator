@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-solver-doctor"
+description = "Enables the solver_doctor command without any pre-configured scope."
+commands.allow = ["solver_doctor"]
+
+[[permission]]
+identifier = "deny-solver-doctor"
+description = "Denies the solver_doctor command without any pre-configured scope."
+commands.deny = ["solver_doctor"]

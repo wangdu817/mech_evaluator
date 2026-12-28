@@ -13,15 +13,24 @@ import {locateTask} from './review/navigation';
 import {ResultLibrary} from './results/Library';
 import {GridPanel} from './extensions/grid/GridPanel';
 import type {GridChange} from './extensions/grid';
+import {SolverPanel} from './extensions/solvers/SolverPanel';
+import {productionBlock,type SolverChange} from './extensions/solvers';
 
 const phases:Record<string,string>={accepted:'已受理',dispatching:'派发',running:'求解',scoring:'评分',plotting:'绘图',completed:'完成',
   failed:'失败',cancelled:'已取消',partial:'部分提交',indeterminate:'待对账'};
 const active=new Set(['accepted','dispatching','running','scoring','plotting']);
-const labels={home:'开始',scope:'工况范围',grid:'加密与工作量',plan:'检查与运行',plot:'图表',results:'成果库',compare:'比较'};
+const labels={home:'开始',scope:'工况范围',grid:'加密与工作量',solvers:'求解器',plan:'检查与运行',plot:'图表',results:'成果库',compare:'比较'};
 type Tab=keyof typeof labels;
 type Draft={base:string;rows:Map<string,RowRef>;mechanisms:string[];seq:number;known:boolean;dirty:boolean};
 type Dialog='save'|'confirm'|'cancel'|'open'|'leave'|'new_project'|'new_simulation'|'copy_simulation'|ArchiveKind|null;
 const none=new Map<string,RowRef>();
+function errorReason(code?:string,reason?:string){
+  if(!reason)return '';
+  const text=reason.trim();
+  if(code&&text===code)return '';
+  return code&&text.startsWith(code)&&/^[\s:·—-]/u.test(text.slice(code.length))
+    ?text.slice(code.length).replace(/^[\s:·—-]+/u,''):text;
+}
 
 function App(){
   const workspace=useWorkspace(),state=workspace.snapshot?.state,advertised=state?.current_project;
@@ -31,6 +40,7 @@ function App(){
   const sims=mergeSimulations(project,state?.simulations??[]),results=state?.results??[];
   const [tab,setTab]=useState<Tab>('home'),[bId,setB]=useState(''),[cId,setC]=useState('');
   const [gridOpened,setGridOpened]=useState(''),[gridPendingBinding,setGridPendingBinding]=useState('');
+  const [solverOpened,setSolverOpened]=useState(''),[solverPendingBinding,setSolverPendingBinding]=useState('');
   const [execution,dispatchExecution]=useReducer(executionReducer,null);
   const [localLive,setLocalLive]=useState<Simulation|null>(null),[configuring,setConfiguring]=useState(false);
   const [external,setExternal]=useState<ResultHead|null>(null);
@@ -68,16 +78,25 @@ function App(){
   const progressText='A · '+(done??'—')+'/'+(total??'—');
   const cause=events.find(e=>e.reason&&/fail|error|reject|stale|timeout|memory|blocked/i.test(e.code));
   const alert=fault??workspace.fault;
+  const firstCode=cause?.code??alert?.code;
+  const firstReason=cause?errorReason(cause.code,cause.reason):errorReason(alert?.code,alert?.reason);
+  const alertReason=errorReason(alert?.code,alert?.reason);
   const bKey=b?b.project_id+'|'+b.simulation_id:'';
   const binding=b?JSON.stringify([session,generation,bKey,b.scope_version,b.draft_ref,b.edit_seq,b.logical_revision,b.expected_revision]):'';
   const gridKey=session+'|'+bKey;
   const gridDirty=!!binding&&gridPendingBinding===binding;
-  const draftDirty=!!draft?.dirty||gridDirty;
-  const startReady=!!b&&mayStart(execution,binding,b.edit_seq,draftDirty);
+  const solverDirty=!!binding&&solverPendingBinding===binding;
+  const draftDirty=!!draft?.dirty||gridDirty||solverDirty;
+  const blockedProduction=productionBlock(b?.backend);
+  const startReady=!!b&&!blockedProduction&&mayStart(execution,binding,b.edit_seq,draftDirty);
   const onGridPending=useCallback((pending:boolean)=>{
     setGridPendingBinding(current=>pending?binding:current===binding?'':current);
   },[binding]);
+  const onSolverPending=useCallback((pending:boolean)=>{
+    setSolverPendingBinding(current=>pending?binding:current===binding?'':current);
+  },[binding]);
   useEffect(()=>{if(tab==='grid'&&bKey)setGridOpened(gridKey);},[tab,gridKey]);
+  useEffect(()=>{if(tab==='solvers'&&bKey)setSolverOpened(gridKey);},[tab,gridKey]);
   const currentBinding=useRef(binding), scopeRequest=useRef<AbortController|null>(null);
   const [renderedBinding,setRenderedBinding]=useState('');
   currentBinding.current=binding;
@@ -195,16 +214,18 @@ function App(){
       if(operationCurrent(binding)){remember({...draft,base:answer.draft_ref,dirty:false});setNotice('B 已应用，等待检查');}
       await workspace.refresh();});
   }
-  async function applyGrid(change:GridChange){
-    if(!b||!draft?.known||draft.dirty||draft.base!==b.draft_ref||grid.disabled||locked.current)return false;
+  async function applySettings(gridChange?:GridChange,solverChange?:SolverChange){
+    if(!b||!draft?.known||draft.dirty||draft.base!==b.draft_ref||grid.disabled||locked.current||
+       (gridChange&&solverDirty)||(solverChange&&gridDirty))return false;
     let applied=false;
     await transact(async()=>{
-      const answer=await api.apply(session,b,Math.max(draft.seq,b.edit_seq)+1,[...draft.rows.values()],draft.mechanisms,change);
+      const answer=await api.apply(session,b,Math.max(draft.seq,b.edit_seq)+1,[...draft.rows.values()],draft.mechanisms,
+        gridChange,solverChange);
       if(operationCurrent(binding)){
         const next={...b,...answer,plan_id:null};
         remember({...draft,base:next.draft_ref,seq:next.edit_seq,dirty:false});
         setLocalLive(next);setChecked(null);startIntent.current=null;
-        setNotice('B 网格已应用，等待检查');applied=true;
+        setNotice(solverChange?'B 求解器设置已应用':'B 网格已应用，等待检查');applied=true;
       }
       await workspace.refresh();
     });
@@ -213,7 +234,7 @@ function App(){
   const key=(plan:PlanHead):PlanKey=>({project_id:b!.project_id,simulation_id:b!.simulation_id,
     plan_id:plan.plan_id,config_digest:plan.config_digest,expected_revision:plan.expected_revision});
   function check(){
-    if(!b||!draft||draftDirty||draft.base!==b.draft_ref||!editable||scopeLoading||!!scope?.preview)return;
+    if(!b||!draft||draftDirty||blockedProduction||draft.base!==b.draft_ref||!editable||scopeLoading||!!scope?.preview)return;
     void transact(async()=>{
       const plan=await api.check(session,b,b.edit_seq);
       if(!operationCurrent(binding))return;
@@ -239,7 +260,7 @@ function App(){
     });
   }
   function start(){
-    if(!b||!mayStart(execution,binding,b.edit_seq,draftDirty)||!editable)return;
+    if(!b||!startReady||!mayStart(execution,binding,b.edit_seq,draftDirty)||!editable)return;
     const plan=execution.plan;
     const intent=startIntent.current??crypto.randomUUID();startIntent.current=intent;
     void transact(async()=>{
@@ -358,7 +379,7 @@ function App(){
           {sims.map(item=><option key={item.simulation_id} value={item.simulation_id}>{item.name}</option>)}</select>
         <small>{sameScope?(scope?.preview?scope.preview.selected??'—':draft?.rows.size??'—'):'—'} 行 · {scopeLoading?'—':draft?.mechanisms.length??'—'} 机理</small></>}>
         <button disabled={grid.disabled||!draft?.dirty} onClick={apply}>应用 B</button>
-        <button disabled={grid.disabled||!draft?.known||draftDirty||draft.base!==b?.draft_ref} onClick={check}>检查 B</button>
+        <button disabled={grid.disabled||!draft?.known||draftDirty||!!blockedProduction||draft.base!==b?.draft_ref} title={blockedProduction??undefined} onClick={check}>检查 B</button>
         {conflict?<button onClick={()=>{if(window.confirm('放弃本地选择，读取 B 的新登记代？'))restore(false);}}>读取新代</button>
           :<button className="flat" onClick={()=>setTab('scope')}>范围</button>}
       </Slot>
@@ -425,13 +446,21 @@ function App(){
             onDiscard={()=>{if(draft?.dirty)restore(true);}}/>
         </>)}
         {b&&(tab==='grid'||gridOpened===gridKey)&&<div className="grid-tab" hidden={tab!=='grid'}>
-          <GridPanel key={gridKey} session={session} simulation={b} disabled={grid.disabled||tab!=='grid'}
+          <GridPanel key={gridKey} session={session} simulation={b} disabled={grid.disabled||solverDirty||tab!=='grid'}
             pendingSelection={!!draft?.dirty||!draft?.known} onPendingChange={onGridPending}
-            onApply={applyGrid} onCheck={()=>{setTab('plan');check();}}/>
+            onApply={change=>applySettings(change)} onCheck={()=>{setTab('plan');check();}}/>
         </div>}
         {tab==='grid'&&!b&&<div className="empty"><h2>加密与工作量</h2><p>配置模拟 B 后可核算加密成本。</p></div>}
+        {b&&(tab==='solvers'||solverOpened===gridKey)&&<div className="solver-tab" hidden={tab!=='solvers'}>
+          <SolverPanel key={binding} session={session} simulation={b} disabled={!canWrite||tab!=='solvers'}
+            applyDisabled={grid.disabled||gridDirty||!draft?.known||!!draft?.dirty||draft.base!==b.draft_ref}
+            onPendingChange={onSolverPending} onApply={change=>applySettings(undefined,change)}/>
+        </div>}
+        {tab==='solvers'&&!b&&<div className="empty"><h2>求解器配置</h2><p>配置模拟 B 后可选择求解器。</p></div>}
         {tab==='plan'&&<section className="plan-view"><h2>编辑模拟 B · 检查与运行</h2>
-          {checked?<><div className="plan-counters">{Object.entries(checked.totals).map(([k,v])=><span key={k} className="chip">{k} · {v}</span>)}</div>
+          {blockedProduction?<div className="button-line"><button disabled>运行 B 计划</button>
+            <p className="solver-warning">{blockedProduction}</p>
+            <button onClick={()=>setTab('solvers')}>打开求解器配置</button></div>:checked?<><div className="plan-counters">{Object.entries(checked.totals).map(([k,v])=><span key={k} className="chip">{k} · {v}</span>)}</div>
             <p>冻结计划 {shortId(checked.plan_id)} · 编辑代 {checked.edit_seq} · {checked.task_count} 项</p>
             <div className="button-line"><button disabled={!editable||!checked.task_count||draftDirty} onClick={()=>setDialog('confirm')}>确认计划…</button>
               <button className="primary" disabled={!editable||!startReady} onClick={start}>运行 B 计划</button></div>
@@ -454,8 +483,9 @@ function App(){
     </main>
     <footer id="queue" className="queue" tabIndex={-1}>
       <div className="queue-bar"><button className="flat" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'▾':'▸'} 任务队列</button>
-        <span>{statusA} · {progressText}</span><button className="flat" onClick={()=>{setExpanded(true);setDrawer(!drawer);}}>首因 {cause?.code??alert?.code??'—'}</button>
-        {notice&&<span className="notice" role="status">{notice}</span>}<span className="spacer"/><span className="muted">{workspace.status}</span>
+        <span>{statusA} · {progressText}</span><button className="flat" onClick={()=>{setExpanded(true);setDrawer(!drawer);}}>首因{firstCode&&' '+firstCode}</button>
+        {alert&&!(expanded&&drawer)?<span className="notice queue-fault" role="status" title={alertReason}>{alertReason}</span>:
+          notice&&<span className="notice" role="status">{notice}</span>}<span className="spacer"/><span className="muted">{workspace.status}</span>
         <span className={'pill '+(workspace.live?'good':'warn')}>{workspace.live?'可写':'只读'}</span>
         {!workspace.live&&<button className="flat" onClick={()=>void workspace.connect()}>重连</button>}</div>
       {expanded&&<div className="queue-body"><div className="queue-items">
@@ -467,21 +497,21 @@ function App(){
             await api.skip(session,a,latestTask.task_id!,latestTask.case_id!);setNotice('单项跳过意图已受理');
           });
         }}>跳过当前任务…</button>}</div>
-        {drawer&&<div className="cause" aria-label="首因详情"><strong>{cause?.phase??alert?.phase??'消息'}</strong>
-          <div>{cause?.code??alert?.code??'—'}</div><p>{cause?.reason??alert?.reason??'暂无首因'}</p><small>{cause?.log_ref??'—'}</small>
+        {drawer&&<div className="cause" aria-label="首因详情"><strong>{firstCode??'暂无首因'}</strong>
+          {firstReason&&<p>{firstReason}</p>}
+          {(cause?.phase??alert?.phase)&&<small>{cause?.phase??alert?.phase}</small>}
+          {cause?.log_ref&&<small>{' · '+cause.log_ref}</small>}
           {cause&&<button onClick={locateCause}>定位{cause.case_id?'案例 '+shortId(cause.case_id):'日志'}</button>}
           {!cause&&alert&&<button onClick={()=>{setLogLocation('local');requestAnimationFrame(()=>document.getElementById('located-log')?.focus());}}>定位消息</button>}
           {logLocation&&<pre id="located-log" tabIndex={-1}>{logLocation==='local'&&alert
-            ?[alert.code,alert.reason,JSON.stringify(alert.differences??[])].join('\n')
+            ?(alert.differences?.length?JSON.stringify(alert.differences,null,2):'没有附加详情')
             :workspace.events.filter(item=>item.seq===logLocation).map(item=>[item.seq,item.code,item.reason,item.log_ref].filter(Boolean).join(' · ')).join('\n')}</pre>}
           {alert?.code==='WorkspaceLocked'&&<button onClick={()=>void workspace.connect()}>重新发现服务</button>}
           {alert?.code==='RevisionConflict'&&<div><button onClick={()=>{reloadProject();if(b&&draft)restore(false);else setConflict(false);}}>重新读取修订</button>
             <button disabled={!project||!canWrite} onClick={()=>setDialog('copy_project')}>另存项目…</button></div>}
           </div>}</div>}
     </footer>
-    {alert&&!full&&<div className="fault-toast" role="status"><strong>{alert.code}</strong> {alert.reason}
-      <button className="flat" onClick={()=>{setDrawer(true);setExpanded(true);}}>详情</button></div>}
-    {dialog==='confirm'&&checked&&<Modal title="确认 B 的冻结计划" onClose={()=>setDialog(null)} footer={<button className="primary" onClick={()=>{if(b&&checked.edit_seq===b.edit_seq&&!draftDirty){dispatchExecution({type:'confirm',plan:{head:checked,key:key(checked),binding}});startIntent.current=null;}setDialog(null);}}>确认计划</button>}>
+    {dialog==='confirm'&&checked&&<Modal title="确认 B 的冻结计划" onClose={()=>setDialog(null)} footer={<button className="primary" onClick={()=>{if(b&&checked.edit_seq===b.edit_seq&&!draftDirty&&!blockedProduction){dispatchExecution({type:'confirm',plan:{head:checked,key:key(checked),binding}});startIntent.current=null;}setDialog(null);}}>确认计划</button>}>
       <div className="simple-dialog"><p>计划 {shortId(checked.plan_id)} · B 编辑代 {checked.edit_seq} · 新求解 {checked.totals.Q} 项</p></div></Modal>}
     {dialog==='save'&&<Modal title="保存项目" onClose={()=>setDialog(null)} footer={<button className="primary" onClick={save}>确认保存</button>}>
       <div className="simple-dialog"><p>{project?.name} · {project?.logical_revision} · 已有附件 {state?.attachments.count??0}</p>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-solver-preview"
+description = "Enables the solver_preview command without any pre-configured scope."
+commands.allow = ["solver_preview"]
+
+[[permission]]
+identifier = "deny-solver-preview"
+description = "Denies the solver_preview command without any pre-configured scope."
+commands.deny = ["solver_preview"]
