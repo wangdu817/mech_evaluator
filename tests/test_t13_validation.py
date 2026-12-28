@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 import time
 
 import pytest
@@ -33,7 +34,8 @@ stage, fault = sys.argv[1:3]
 assert Path.cwd().is_absolute() and str(Path.cwd()).isascii()
 assert os.environ['CHEMKIN_VERSION'] == '252'
 assert os.environ['T13_ISOLATION_SENTINEL'] == 'child-only'
-assert Path(os.environ['TEMP']).resolve() == Path.cwd()
+assert os.environ['TEMP'] == os.environ['TMP']
+assert Path(os.environ['TEMP']).resolve().parent == Path.cwd().parent.parent / 'rt'
 if fault in (stage + '-hang', stage + '-crash'):
     child = subprocess.Popen([sys.executable, '-B', '-c', 'import time; time.sleep(60)'])
     Path(stage + '.pid').write_text(str(child.pid))
@@ -112,6 +114,7 @@ def make_job(tmp_path_factory, record_property):
     with TemporaryDirectory(prefix='j-', dir=tmp_path_factory.getbasetemp()) as name:
         parent = Path(name)
         scratch = _private_directory(parent / 's')
+        rt = _private_directory(parent / 'rt')
         archive = parent / '归档'
         archive.mkdir()
         install = parent / 'install' / 'v252'
@@ -146,9 +149,11 @@ def make_job(tmp_path_factory, record_property):
                    {'backend': 'chemkin_cli', 'rtol': 1e-9, 'atol': 1e-15, 'time_end': 1.,
                     'ignition_min_intervals': 8, 'history_min_intervals': 8,
                     'ignition_type': {'target': 'temperature', 'type': 'max'}}, targets)
+            runtime_tmp = _private_directory(rt / uuid4().hex[:8])
             result = _run_validation(case_override or case, options={'location': str(install), 'retain_raw': retain_raw},
                         mechanism=mechanism, thermo=thermo, reaction_count=1, scratch_root=scratch,
-                        archive_root=archive, attempt_id=attempt, control=control, global_timeout=global_timeout,
+                        archive_root=archive, attempt_id=attempt, runtime_tmp=runtime_tmp,
+                        control=control, global_timeout=global_timeout,
                         _stub_command=lambda stage, argv: [sys.executable, '-B', str(stub),
                                                           stage, fault, *argv[1:]])
             receipt = archive / attempt / 'receipt.json'

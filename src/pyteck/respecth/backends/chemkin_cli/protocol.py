@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import sys
 import time
 from zipfile import BadZipFile, ZipFile
 
@@ -16,10 +18,10 @@ from ...workspace_locks import acquire
 from .capabilities import MODEL_PROGRAMS
 from .discovery import _discover
 from .identity import preview_identity
-from .inputs import preview_chemkin_cli_inputs
+from .inputs import _scratch_root, preview_chemkin_cli_inputs
 from .parse import parse_solution
-from .process import (ProtocolError, checked_output, checkpoint, execute, expect_absent,
-                      inspect_logs)
+from .process import (ProtocolError, _utc, checkpoint, expect_absent, job_gate,
+                      persist_stage, run_stage)
 
 
 _EXPORT = ('-nosen', '-norop', '-all')
@@ -28,7 +30,6 @@ _KEEP_ENV = {'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'PROGRAMFILES', 'PROGRAMFILE
              'PROGRAMW6432', 'PROGRAMDATA', 'ALLUSERSPROFILE', 'USERPROFILE', 'APPDATA',
              'LOCALAPPDATA', 'USERNAME', 'ANSYSLMD_LICENSE_FILE', 'ANSYSLI_SERVERS',
              'LM_LICENSE_FILE', 'PYTHONUTF8', 'PYTHONDONTWRITEBYTECODE'}
-_PREPROCESS_DONE = 'NO ERRORS FOUND'
 _SOLVE_DONE = 'THE SPECIFIED END TIME HAS BEEN REACHED'
 _INPUTS = ('chem.inp', 'therm.dat', 'tran.dat', 'reactor.inp', 'chemkindata.dtd')
 _RAW = ('chem.asc', 'solution.zip', 'CKSoln.ckcsv', 'mass.ckcsv')
@@ -48,7 +49,30 @@ def _installed(installation, name, stage, runtime):
     return path
 
 
-def _environment(installation, runtime, directory, launch):
+_RELEASE_KEYS = {'CHEMKIN_VERSION', 'CHEMKIN_VERS'}
+_RELEASE_NUMBER = re.compile(r'[vV]?25\.?2(?:\.([0-9]{1,4}))?')
+_USER_CONFIG = {'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'}
+_LICENSE_CONFIG = {'ANSYSLMD_LICENSE_FILE', 'LM_LICENSE_FILE'}
+
+
+def _check_release(pairs):
+    versions = {}
+    patches = set()
+    for key, value in pairs:
+        if key not in _RELEASE_KEYS:
+            continue
+        text = value.strip()
+        numeric = _RELEASE_NUMBER.fullmatch(text)
+        if key in versions or (text != '2025 R2' and not numeric):
+            raise ProtocolError('version_mismatch', 'environment', 'invalid or repeated runtime version')
+        if numeric and numeric[1] is not None:
+            patches.add(int(numeric[1]))
+        versions[key] = text
+    if not versions or len(patches) > 1:
+        raise ProtocolError('version_mismatch', 'environment', 'missing or conflicting runtime version')
+
+
+def _environment(installation, runtime, directory, launch, *, runtime_tmp):
     stage = 'environment'
     setup = _installed(installation, 'run_chemkin_env_setup.bat', stage, runtime)
     for name in runtime['components']:
@@ -57,35 +81,53 @@ def _environment(installation, runtime, directory, launch):
     cmd = system / 'cmd.exe'
     if os.name != 'nt' or not cmd.is_absolute() or _SHELL_UNSAFE.search(str(setup)):
         raise ProtocolError('environment_failed', stage, 'unsupported command interpreter or setup path')
+    runtime_tmp = Path(runtime_tmp)
+    if (not runtime_tmp.is_absolute() or not runtime_tmp.is_dir()
+            or runtime_tmp.resolve() != runtime_tmp or len(str(runtime_tmp)) > 64
+            or not str(runtime_tmp).isascii() or runtime_tmp.is_relative_to(directory)
+            or directory.is_relative_to(runtime_tmp)):
+        raise ProtocolError('runtime_tmp_invalid', stage)
     env = {key.upper(): value for key, value in os.environ.items() if key.upper() in _KEEP_ENV}
-    env.update(PATH=str(system), TEMP=str(directory), TMP=str(directory), COMSPEC=str(cmd),
+    env.update(PATH=str(system), TEMP=str(runtime_tmp), TMP=str(runtime_tmp), COMSPEC=str(cmd),
                PYTECK_CK_SETUP=str(setup), **{'AWP_ROOT252': str(installation.root)})
     wrapper = directory / 'init.bat'
+    capture = directory / 'runtime.env'
+    expect_absent(directory, (wrapper.name, capture.name), stage)
     wrapper.write_bytes(b'@echo off\r\ncall "%PYTECK_CK_SETUP%" >setup.log 2>&1\r\n'
                         b'if errorlevel 1 exit /b 1\r\nset >runtime.env\r\n')
     try:
         launch(stage, [str(cmd), '/d', '/u', '/v:off', '/c', 'init.bat'], env,
-               ('runtime.env', 'setup.log'), diagnostic='setup.log')
-        exported = {}
-        for line in (directory / 'runtime.env').read_text(encoding='utf-16-le').splitlines():
-            key, sep, value = line.partition('=')
-            if key and sep:
-                exported[key.upper()] = value
-        version = exported.get('CHEMKIN_VERSION', exported.get('CHEMKIN_VERS', ''))
-        if not re.fullmatch(r'[vV]?25\.?2(?:\.[0-9]{1,4})?', version.strip()):
-            raise ProtocolError('version_mismatch', stage, 'runtime release does not match v252')
+               (capture.name, 'setup.log'), diagnostic='setup.log')
+        pairs = [(key.upper(), value) for line in capture.read_text(encoding='utf-16-le').splitlines()
+                 for key, sep, value in (line.partition('='),) if key and sep]
+        _check_release(pairs)
+        exported = dict(pairs)
+        keys = _USER_CONFIG | _LICENSE_CONFIG | {key for key in env.keys() | exported.keys()
+                                                   if key.startswith('ANSYSLI_')}
+        if any(exported.get(key) != env.get(key) for key in keys):
+            raise ProtocolError('environment_config_changed', stage, 'user or licensing environment changed')
+        if exported.get('HOME'):
+            home = Path(exported['HOME'])
+            profile = Path(env['USERPROFILE']) if env.get('USERPROFILE') else None
+            if not home.is_absolute() or profile is None or not home.resolve().is_relative_to(profile.resolve()):
+                raise ProtocolError('environment_config_changed', stage, 'unapproved HOME')
         paths = exported.get('PATH', '').split(os.pathsep)
         bin_path = next((item for item in paths if item and
                          (Path(item.strip('"')) / 'chem.exe').is_file()), '')
         if not bin_path or Path(bin_path.strip('"')).resolve() != setup.parent:
             raise ProtocolError('environment_failed', stage, 'runtime bin does not match inspected bin')
-        # Child runtime changes are scoped to this attempt. The capture never leaves scratch.
         exported.pop('PYTECK_CK_SETUP', None)
-        exported.update(TEMP=str(directory), TMP=str(directory))
+        exported.update(TEMP=str(runtime_tmp), TMP=str(runtime_tmp))
         return exported
     finally:
-        (directory / 'runtime.env').unlink(missing_ok=True)
-        wrapper.unlink(missing_ok=True)
+        primary = sys.exception()
+        try:
+            capture.unlink(missing_ok=True)
+            wrapper.unlink(missing_ok=True)
+        except OSError:
+            if not isinstance(primary, ProtocolError) or primary.code != 'license_error':
+                raise ProtocolError('runtime_capture_cleanup_failed', stage) from None
+
 
 
 def _parameters(case):
@@ -106,17 +148,97 @@ def _parameters(case):
             'mole_fractions': condition.composition}
 
 
+_SPECIES_MARKER = re.compile(r'^\s*SPECIES\s+S\s+G\s+MOLECULAR\s+TEMPERATURE\s+ELEMENT COUNT\s*$', re.I)
+_REACTION_MARKER = re.compile(r'^\s*REACTIONS CONSIDERED\s+A\s+b\s+E\s*$', re.I)
+_UNITS_MARKER = re.compile(r'^\s*UNITS for the preceding reactions\b', re.I)
+_SUMMARY = re.compile(r'^\s*NUMBER OF (?:GAS(?:-PHASE)? )?(SPECIES|REACTIONS)\s*[:=]\s*(\d+)\s*$', re.I)
+_SUMMARY_LEAD = re.compile(r'^\s*NUMBER OF (?:GAS(?:-PHASE)? )?(?:SPECIES|REACTIONS)\b', re.I)
+_SUMMARY_TABLE = re.compile(r'^\s*SPECIES TABLE:\s*$', re.I)
+_INDEX = re.compile(r'^\s*(\d+)\.\s*(.*?)\s*$')
+_SUSPECT_INDEX = re.compile(r'^\s*\d')
+_FLOAT = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?')
+_EQUATION = re.compile(r'([^<>=]+?)(<=>|=>|=)([^<>=]+)')
+_CONTINUATION = re.compile(r'\s*(?:\S+\s+Enhanced by\s+|Low pressure limit:\s+|TROE centering:\s+)(.+)', re.I)
+
+
+def _finite(value):
+    return bool(_FLOAT.fullmatch(value)) and math.isfinite(float(value.upper().replace('D', 'E')))
+
+
+def _native_table(lines, first, second, end, expected, reaction_count):
+    if first + 1 >= second:
+        return False
+    element_header = lines[first + 1].split()
+    if element_header[:6] != ['CONSIDERED', 'E', 'E', 'WEIGHT', 'LOW', 'HIGH'] or len(element_header) < 7:
+        return False
+    columns = len(element_header)
+    name_rows = []
+    for line in lines[first + 2:second]:
+        if not _SUSPECT_INDEX.match(line):
+            continue
+        row = _INDEX.fullmatch(line)
+        fields = row[2].split() if row else []
+        if (len(fields) != columns or fields[1] != 'G' or not re.fullmatch(r'[+-]?\d+', fields[2])
+                or not all(_finite(v) for v in fields[3:6])
+                or not all(re.fullmatch(r'\d+', v) for v in fields[6:])
+                or int(row[1]) != len(name_rows) + 1):
+            return False
+        name_rows.append(fields[0])
+    count = 0
+    for line in lines[second + 1:end]:
+        if not line.strip():
+            continue
+        row = _INDEX.fullmatch(line)
+        if row:
+            fields = row[2].rsplit(None, 3)
+            if len(fields) != 4 or not all(_finite(v) for v in fields[1:]):
+                return False
+            equation = _EQUATION.fullmatch(fields[0])
+            if (not equation or not equation[1].strip() or not equation[3].strip()
+                    or int(row[1]) != count + 1):
+                return False
+            count += 1
+            continue
+        continuation = _CONTINUATION.fullmatch(line)
+        if count and (line.strip().upper() == 'DECLARED DUPLICATE REACTION...'
+                      or continuation and all(_finite(v) for v in continuation[1].split())):
+            continue
+        return False
+    return count == reaction_count and len(name_rows) == len(expected) and set(name_rows) == expected
+
+
 def _checked_chemistry(path, case, reaction_count):
-    text = path.read_text(encoding='utf-8', errors='replace')
-    species_count = re.search(r'NUMBER OF (?:GAS(?:-PHASE)? )?SPECIES\s*[:=]\s*(\d+)', text, re.I)
-    reactions = re.search(r'NUMBER OF (?:GAS(?:-PHASE)? )?REACTIONS\s*[:=]\s*(\d+)', text, re.I)
-    table = re.search(r'^\s*SPECIES TABLE:\s*$', text, re.I | re.M)
-    reported = [] if table is None else re.findall(
-        r'^\s*\d+\s+(\S+)\s*$', text[table.end():], re.M)
-    if (species_count is None or reactions is None or int(reactions[1]) != reaction_count
-            or int(species_count[1]) != len(reported)
-            or len(set(reported)) != len(reported) or set(reported) != set(case.mechanism.species)):
-        raise ProtocolError('preprocess_failed', 'preprocess', 'species or reaction table mismatch')
+    lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+    names = case.mechanism.species
+    expected = set(names)
+    if not names or '' in expected or len(expected) != len(names):
+        raise ProtocolError('preprocess_failed', 'preprocess', 'invalid frozen effective roster')
+    native = [[i for i, line in enumerate(lines) if marker.match(line)]
+              for marker in (_SPECIES_MARKER, _REACTION_MARKER, _UNITS_MARKER)]
+    summaries = [(i, m[1].upper(), int(m[2])) for i, line in enumerate(lines)
+                 if (m := _SUMMARY.fullmatch(line))]
+    summary_heads = [i for i, line in enumerate(lines) if _SUMMARY_TABLE.fullmatch(line)]
+    summary_leads = sum(bool(_SUMMARY_LEAD.match(line)) for line in lines)
+    if any(native):
+        if not summary_leads and not summary_heads and all(len(matches) == 1 for matches in native):
+            first, second, end = (matches[0] for matches in native)
+            if (first < second < end and not any(_SUSPECT_INDEX.match(line) for line in lines[end + 1:])
+                    and _native_table(lines, first, second, end, expected, reaction_count)):
+                return
+    elif len(summaries) == summary_leads == 2 and len(summary_heads) == 1:
+        species, reactions = summaries
+        head = summary_heads[0]
+        end = [i for i, line in enumerate(lines) if line.strip().upper() == 'NO ERRORS FOUND']
+        if (species[1:] == ('SPECIES', len(expected)) and reactions[1:] == ('REACTIONS', reaction_count)
+                and len(end) == 1 and species[0] < reactions[0] < head < end[0]):
+            rows = [re.fullmatch(r'\s*(\d+)\s+(\S+)\s*', line)
+                    for line in lines[head + 1:end[0]] if line.strip()]
+            if (len(rows) == len(expected) and all(rows)
+                    and [int(row[1]) for row in rows] == list(range(1, len(expected) + 1))
+                    and {row[2] for row in rows} == expected):
+                return
+    raise ProtocolError('preprocess_failed', 'preprocess', 'species or reaction table mismatch')
+
 
 
 def _checked_zip(path):
@@ -133,8 +255,11 @@ def _archive(directory, target, names):
     records = {}
     for name in names:
         source = directory / name
-        if not source.is_file() or source.is_symlink():
+        if not os.path.lexists(source):
             continue
+        info = source.lstat()
+        if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+            raise ProtocolError('output_incomplete', 'commit', name)
         checksum = file_hash(source)
         with source.open('rb') as stream, (target / name).open('xb') as out:
             shutil.copyfileobj(stream, out)
@@ -146,9 +271,87 @@ def _archive(directory, target, names):
     return records
 
 
+_QUARANTINE_CODES = {
+    'job_not_drained', 'job_evidence_incomplete', 'evidence_write_failed', 'process_leak',
+    'scratch_license_log', 'cleanup_failed', 'runtime_capture_cleanup_failed', 'stage_log_missing',
+    'parent_environment_changed', 'installation_changed', 'runtime_tmp_unexpected',
+}
+_LICENSE_LOG = re.compile(r'ansyscl\.([a-z0-9_-]+)\.(\d+)\.\d+\.log', re.I)
+
+
+def _runtime_tmp_status(runtime_tmp, pids):
+    logs = []
+    for entry in runtime_tmp.iterdir():
+        if entry.is_symlink() or getattr(entry.lstat(), 'st_file_attributes', 0) & 0x400:
+            return 'unexpected', logs
+        if entry.is_dir() and entry.name == '.ansys':
+            for path in entry.iterdir():
+                match = _LICENSE_LOG.fullmatch(path.name)
+                info = path.lstat()
+                if (not match or match[1].casefold() != os.environ.get('COMPUTERNAME', '').casefold()
+                        or int(match[2]) not in pids or not stat.S_ISREG(info.st_mode)
+                        or getattr(info, 'st_file_attributes', 0) & 0x400):
+                    return 'unexpected', logs
+                logs.append(info.st_size)
+            if not logs:
+                entry.rmdir()
+        elif entry.is_dir() and re.fullmatch(r'hsperfdata_[^/\\]+', entry.name) and not any(entry.iterdir()):
+            entry.rmdir()
+        else:
+            return 'unexpected', logs
+    if logs:
+        return 'deferred_license_logs', logs
+    runtime_tmp.rmdir()
+    return 'cleaned', []
+
+
+def _finish_scratch(directory, runtime_tmp, target, stages, pids, *, names=(), quarantine=False,
+                    before_remove=None):
+    outcome = {'scratch_cleaned': False, 'scratch_action': 'quarantined', 'runtime_tmp_state': 'retained',
+               'artifacts': {}, 'cleanup_error': None}
+    if quarantine or os.path.lexists(directory / '.ansys') or os.path.lexists(directory / 'runtime.env'):
+        outcome['cleanup_error'] = 'scratch_quarantined'
+        return outcome
+    try:
+        for stage, item in stages.items():
+            if not item.get('launched'):
+                continue
+            if job_gate(item) or file_hash(target / f'stage-{stage}.json') != item.get('checkpoint_sha256'):
+                raise ProtocolError('evidence_write_failed', 'commit')
+        state, logs = _runtime_tmp_status(runtime_tmp, set(pids))
+        outcome.update(runtime_tmp_state=state, runtime_tmp_deferred_logs=len(logs),
+                       runtime_tmp_deferred_bytes=sum(logs), runtime_tmp_checked_utc=_utc(),
+                       runtime_tmp_cleanup_owner='local_validation_owner' if logs else None)
+        if state == 'unexpected':
+            raise ProtocolError('runtime_tmp_unexpected', 'commit')
+        outcome['artifacts'] = _archive(directory, target, names)
+        if before_remove is not None:
+            before_remove()
+        atomic_json(target / 'cleanup-ready.json', {
+            'artifacts': outcome['artifacts'], 'runtime_tmp_state': state,
+            'checkpoint_sha256': {key: item.get('checkpoint_sha256') for key, item in stages.items()
+                                  if item.get('launched')}, 'checked_utc': _utc(),
+        })
+    except (OSError, ProtocolError) as exc:
+        outcome['cleanup_error'] = exc.code if isinstance(exc, ProtocolError) else 'archive_or_evidence_failed'
+        return outcome
+    try:
+        shutil.rmtree(directory)
+    except OSError as exc:
+        outcome.update(cleanup_error='scratch_cleanup_failed', cleanup_os_error=exc.winerror if os.name == 'nt'
+                       and hasattr(exc, 'winerror') else exc.errno)
+    else:
+        if os.path.lexists(directory):
+            outcome['cleanup_error'] = 'scratch_cleanup_failed'
+        else:
+            outcome.update(scratch_action='removed', scratch_cleaned=True)
+    return outcome
+
+
+
 def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch_root,
-                    archive_root, attempt_id, transport=None, control=None, global_timeout=None,
-                    _stub_command=None):
+                    archive_root, attempt_id, runtime_tmp, protected_roots=(), transport=None,
+                    control=None, global_timeout=None, _stub_command=None, _stage_observer=None):
     """Internal non-production entry. A local trusted caller supplies an explicit installation.
 
     The private stub seam replaces only program execution arguments, never the
@@ -158,6 +361,7 @@ def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch
     from ...workspace_identity import scratch_preflight
 
     start = time.monotonic()
+    parent_environment = dict(os.environ)
     stage = 'prepare'
     if case.config.get('backend') != 'chemkin_cli' or case.kind not in ('ignition', 'profile'):
         return CaseResult(case.id, 'unsupported', reason='Chemkin CLI closed-batch models only')
@@ -176,6 +380,15 @@ def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch
     deadline = start + timeout
     scratch_root = Path(scratch_root).absolute()
     archive_root = Path(archive_root).resolve(strict=True)
+    protected_roots = tuple(Path(path).resolve() for path in protected_roots)
+    runtime_tmp = Path(runtime_tmp)
+    if (not runtime_tmp.is_absolute() or not runtime_tmp.is_dir()
+            or any(runtime_tmp.is_relative_to(path) or path.is_relative_to(runtime_tmp)
+                   for path in (scratch_root, archive_root, *protected_roots))):
+        raise ValueError('Invalid separate runtime_tmp')
+    _scratch_root(runtime_tmp, (scratch_root, archive_root, *protected_roots), {})
+    if any(runtime_tmp.iterdir()):
+        raise ValueError('An attempt requires an empty private runtime_tmp')
     if archive_root.is_relative_to(scratch_root) or scratch_root.is_relative_to(archive_root):
         raise ValueError('Calculation scratch and validation archive must be separate')
     admission = scratch_preflight(scratch_root, internal_path='ckp-12345678/CKSoln.ckcsv')
@@ -191,23 +404,16 @@ def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch
     evidence = {'attempt_id': attempt_id, 'case_id': case.id, 'qualification': 'HOLD',
                 'production_enabled': False, 'license_status': 'unknown',
                 'environment_ready': False, 'scratch': {**admission}, 'stages': {}}
+    evidence.update(qualified=False, scratch_cleaned=False, runtime_tmp_state='retained')
     directory = None
+    failure_code = None
 
-    def launch(name, argv, env, outputs, *, diagnostic=None, required=None, key=None):
+    def launch(name, argv, env, outputs, *, diagnostic=None, required=None, key=None, validate=None):
         nonlocal stage
         stage = key or name
-        item = evidence['stages'][stage] = {'state': 'running'}
-        checkpoint(deadline, control, stage)
-        expect_absent(directory, outputs, stage)
-        launched = time.time_ns()
-        exitcode = execute(argv, directory, env, stage,
-                           deadline, control, item)
-        report = (directory / diagnostic) if diagnostic and (directory / diagnostic).is_file() else None
-        inspect_logs(directory, stage, exitcode, item, report=report, required=required)
-        for output in outputs:
-            if output != diagnostic:
-                checked_output(directory, output, stage, launched)
-        item['state'] = 'ok'
+        run_stage(directory, target, evidence['stages'], stage, argv, env, outputs,
+                  deadline, control, report=diagnostic, required=required, validate=validate,
+                  observer=_stage_observer)
 
     def program(name, executable, args, env, outputs, **kwargs):
         path = _installed(installation, executable, name, runtime)
@@ -228,10 +434,13 @@ def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch
             preview = preview_chemkin_cli_inputs(model=case.kind, version=report['actual_version'],
                         mechanism=mechanism, thermo=thermo, transport=transport, parameters=parameters,
                         scratch_root=scratch_root, phase=case.mechanism.phase,
-                        species_map=case.mechanism.species_map, protected_roots=(archive_root,))
+                        species_map=case.mechanism.species_map,
+                        protected_roots=(archive_root, runtime_tmp, *protected_roots))
             if preview['code'] != 'ok':
                 raise ProtocolError(preview['code'], stage, preview['reason'])
             directory = scratch_root / preview['preview_id']
+            if len(str(directory)) > 64:
+                raise ProtocolError('input_invalid', 'prepare', 'calculation directory too long')
             runtime, scientific = preview_identity(report, preview)
             scientific['reaction_count'] = reaction_count
             frozen_runtime = case.config.get('_backend_runtime')
@@ -244,16 +453,23 @@ def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch
                 raise ProtocolError('installation_changed', stage, 'chemkindata.dtd')
             evidence['stages']['prepare']['state'] = 'ok'
 
-            environment = _environment(installation, runtime, directory, launch)
+            environment = _environment(installation, runtime, directory, launch, runtime_tmp=runtime_tmp)
+            evidence['edition_observed'] = True
             evidence['environment_ready'] = True
+            env_stage = evidence['stages']['environment']
+            env_stage['runtime_version'] = {key: environment[key].strip() for key in _RELEASE_KEYS
+                                            if key in environment}
+            env_stage['license_user_environment_preserved'] = True
+            persist_stage(target, 'environment', env_stage)
             program('preprocess', 'chem.exe', ['-i', 'chem.inp', '-o', 'chem.out', '-d', 'therm.dat'],
-                    environment, ('chem.out', 'chem.asc'), diagnostic='chem.out', required=_PREPROCESS_DONE)
-            _checked_chemistry(directory / 'chem.out', case, reaction_count)
+                    environment, ('chem.out', 'chem.asc'), diagnostic='chem.out',
+                    required='NO ERRORS FOUND' if _stub_command else 'NO ERRORS FOUND ON INPUT:',
+                    validate=lambda: _checked_chemistry(directory / 'chem.out', case, reaction_count))
             evidence['preprocessed_sha256'] = file_hash(directory / 'chem.asc')
             program('solve', MODEL_PROGRAMS[case.kind],
                     ['-i', 'reactor.inp', '-o', 'reactor.out', '-x', 'solution.zip', '-c', 'chem.asc'],
-                    environment, ('reactor.out', 'solution.zip'), diagnostic='reactor.out', required=_SOLVE_DONE)
-            _checked_zip(directory / 'solution.zip')
+                    environment, ('reactor.out', 'solution.zip'), diagnostic='reactor.out', required=_SOLVE_DONE,
+                    validate=lambda: _checked_zip(directory / 'solution.zip'))
             evidence['license_status'] = 'surrogate_only' if _stub_command else 'solve_completed'
             evidence['solution_sha256'] = file_hash(directory / 'solution.zip')
 
@@ -301,6 +517,7 @@ def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch
                 code, stage = error.code, error.stage
             else:
                 code = 'input_invalid' if stage == 'prepare' else ('commit_failed' if stage == 'commit' else 'stage_failed')
+            failure_code = code
             if code == 'license_error':
                 evidence['license_status'] = 'unavailable'
             failed = evidence['stages'].setdefault(stage, {})
@@ -313,46 +530,38 @@ def _run_validation(case, *, options, mechanism, thermo, reaction_count, scratch
             result = CaseResult(case.id, status, reason=f'{stage}: {code}',
                                 metadata={'reason_code': code, 'stage': stage, 'qualification': 'HOLD'})
 
-        jobs_drained = all('job' not in item or (item['job'].get('members_after') == 0
-                           and item['job'].get('handles_after') == 0)
-                           for item in evidence['stages'].values())
-        if directory is not None and not jobs_drained:
-            evidence['scratch_cleaned'] = False
-            evidence['scratch_action'] = 'quarantined'
-        if directory is not None and jobs_drained:
+        evidence['parent_environment_unchanged'] = dict(os.environ) == parent_environment
+        evidence['parent_environment_diff_count'] = sum(
+            parent_environment.get(key) != os.environ.get(key) for key in parent_environment.keys() | os.environ.keys())
+        if directory is not None:
+            pids = {pid for item in evidence['stages'].values()
+                    for pid in (item.get('job') or {}).get('observed_pids', ())}
+            raw = options['retain_raw']
+            names = (*_INPUTS, *_RAW, 'mole.ckcsv') if raw == 'all' or raw == 'failed' and result.status != 'success' else _INPUTS
+            if result.status == 'success':
+                names = (*names, 'trajectory.h5')
+            prospective = replace(result, history_path=str(target / 'trajectory.h5')) if result.status == 'success' else result
             try:
-                raw = options['retain_raw']
-                names = (*_INPUTS, *_RAW) if raw == 'all' or raw == 'failed' and result.status != 'success' else _INPUTS
-                evidence['artifacts'] = _archive(directory, target, names)
-                if result.status == 'success':
-                    checkpoint(deadline, control, 'commit')
-                    evidence['artifacts'].update(_archive(directory, target, ('trajectory.h5',)))
-                    result = replace(result, history_path=str(target / 'trajectory.h5'))
-                shutil.rmtree(directory)
-                evidence['scratch_cleaned'] = True
-            except (OSError, ProtocolError) as exc:
-                code = exc.code if isinstance(exc, ProtocolError) else 'commit_failed'
-                evidence['stages'].setdefault('commit', {})['state'] = code
-                result = CaseResult(case.id, code if code in ('cancelled', 'skipped') else 'solver_failed',
-                                    reason=f'commit: {code}', metadata={'reason_code': code})
-            finally:
-                if directory.exists():
-                    try:
-                        shutil.rmtree(directory)
-                        evidence['scratch_cleaned'] = True
-                    except OSError:
-                        evidence['scratch_cleaned'] = False
+                atomic_json(target / 'case-before-cleanup.json', asdict(prospective))
+            except OSError:
+                evidence['scratch_action'] = 'quarantined'
+                raise ProtocolError('evidence_write_failed', 'commit') from None
+            finalized = _finish_scratch(
+                directory, runtime_tmp, target, evidence['stages'], pids, names=names,
+                quarantine=failure_code in _QUARANTINE_CODES or not evidence['parent_environment_unchanged'],
+                before_remove=(lambda: checkpoint(deadline, control, 'commit')) if result.status == 'success' else None)
+            evidence.update(finalized)
+            if not finalized['scratch_cleaned'] and failure_code is None:
+                code = finalized['cleanup_error']
+                result = CaseResult(case.id, 'solver_failed', reason=f'commit: {code}',
+                                    metadata={'reason_code': code, 'stage': 'commit'})
+            elif result.status == 'success':
+                result = replace(result, history_path=str(target / 'trajectory.h5'))
         if result.status == 'success':
-            try:
-                checkpoint(deadline, control, 'commit')
-            except ProtocolError as exc:
-                (target / 'trajectory.h5').unlink(missing_ok=True)
-                evidence['artifacts'].pop('trajectory.h5', None)
-                evidence['stages']['commit'] = {'state': exc.code}
-                result = CaseResult(case.id, exc.code if exc.code in ('cancelled', 'skipped') else 'solver_failed',
-                                    reason=str(exc), metadata={'reason_code': exc.code})
-            else:
-                evidence['stages']['commit'] = {'state': 'ok'}
+            evidence['stages']['commit'] = {'state': 'ok'}
+        for item in evidence['stages'].values():
+            if item.get('job'):
+                item['job'].pop('close_error', None)
         atomic_json(target / 'case.json', asdict(result))
         evidence['case_sha256'] = file_hash(target / 'case.json')
         evidence['status'] = result.status
