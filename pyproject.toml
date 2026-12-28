@@ -68,6 +68,9 @@ path = "src/pyteck/_version.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/pyteck"]
 
+[tool.hatch.build.targets.wheel.shared-data]
+"examples/respecth" = "share/pyteck/examples/respecth"
+
 [tool.hatch.build.targets.sdist]
 include = [
     "/src/pyteck", "/tests", "/examples", "/tools",
