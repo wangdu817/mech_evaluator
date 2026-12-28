@@ -18,6 +18,8 @@
     "allow-scope-summary",
     "allow-draft-selection-page",
     "allow-apply-draft",
+    "allow-grid-settings",
+    "allow-grid-preview",
     "allow-check-plan",
     "allow-plan-page",
     "allow-start-run",

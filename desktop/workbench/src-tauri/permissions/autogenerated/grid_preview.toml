@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-grid-preview"
+description = "Enables the grid_preview command without any pre-configured scope."
+commands.allow = ["grid_preview"]
+
+[[permission]]
+identifier = "deny-grid-preview"
+description = "Denies the grid_preview command without any pre-configured scope."
+commands.deny = ["grid_preview"]

@@ -179,6 +179,8 @@ function Graph({lines,unitX,unitY,scan,log,legend,zoom,onZoom,onInspect}:ChartPr
              {(combined||role(item.series)==='experiment')&&marker(21,8,item.symbol,item.color,true)}</svg>{item.label}
         </div>;
       })}
+      {lines.some(line=>line.series.points.some(point=>point.role==='plotting'))&&
+        <span className="legend-item muted">◆ 加密预测</span>}
       <span className="legend-item muted">× 预测失败或不可绘制 · 选择标记查看原因</span>
     </div>}
   </div>;
@@ -309,6 +311,8 @@ export function Plot({result,session,live,full,onFull,progress,onFault,onDerived
   function switchMode(next:'compare'|'publish'){setMode(next);setInspection(null);setZoom(null);}
   const displayed=lines.reduce((n,l)=>n+l.series.sampling.displayed,0);
   const total=lines.reduce((n,l)=>n+l.series.sampling.total,0);
+  const methods=[...new Set(lines.filter(l=>l.series.sampling.displayed<l.series.sampling.total)
+    .map(l=>l.series.sampling.method))].join('、');
   const summary=(displayed===total?'完整屏幕预览':'预览抽稀')+' · '+displayed+'/'+total+' 点';
   return <section className={'plot-view '+(full?'plot-maximized':'')} aria-label={full?'全客户区绘图':'结果图表'}>
     <div className="plot-tools">
@@ -339,6 +343,7 @@ export function Plot({result,session,live,full,onFull,progress,onFault,onDerived
     <div className="plot-info">
       <h1>{base?species(base)+' · '+(base.identity.quantity==='composition'?'组分分布':String(base.identity.quantity)):'数值结果'}</h1>
       <span>{mode==='publish'?'同工况点线同色':'实验观测与模拟预测'}</span>
+      <span className="muted">{full?summary+' · ':''}{methods?methods+' · ':''}抽稀仅用于屏幕预览，科学计算和导出使用完整数据</span>
       <span className="spacer"/><span className="muted">冻结观测 {loaded?.denominator.required_observations??'—'} · 只读</span>
     </div>
     {blocked&&<p className="alert" role="status">{blocked}</p>}
@@ -352,8 +357,11 @@ export function Plot({result,session,live,full,onFull,progress,onFault,onDerived
       {inspection?<><span>{inspection.label} · 行 {inspection.point.point_indices.join(',')}</span>
         <span>实验 {inspection.point.display.experimental??'—'}</span>
         <span>预测 {inspection.point.display.prediction??'—'}</span>
+        <span>{inspection.point.role==='plotting'?'加密预测':inspection.point.status==='observed'?'实验观测':'原始工况预测'}</span>
         <button className="flat" onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'详情'}</button>
-        {expanded&&<span className="muted">{inspection.point.status} · {inspection.point.failure_reason??inspection.point.series_id}</span>}
+        {expanded&&<span className="muted">{inspection.point.status} · 目标 {inspection.point.target?.key??'—'} ·
+          {inspection.point.ignition_criterion?.target??'—'} / {inspection.point.ignition_criterion?.type??'—'}
+          {inspection.point.failure_reason&&' · '+inspection.point.failure_reason}</span>}
       </>:<span className="muted">选择图中的点查看原行与数值</span>}
     </div>}
     {modal==='filters'&&<Modal title="工况智能筛选" onClose={()=>setModal(null)} footer={<button className="primary"

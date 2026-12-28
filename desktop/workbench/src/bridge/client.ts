@@ -1,4 +1,5 @@
 import type {ArchivePreview,ProjectPage,ProjectReceipt,SaveScope} from '../projects/model';
+import type {GridChange,GridPreview,GridSettings} from '../extensions/grid';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -62,7 +63,8 @@ export type ScopeProjection = { roots:string[]; nodes:Map<string,Node>; children
   preview?:{counts:Map<string,{n:number;s:number}>; selected:number|null; total:number};
 };
 export type ResultPoint = {
-  series_id:string; case_id:string; point_indices:number[]; group_id:string; status:string; role:string;
+  series_id:string; case_id:string|null; point_indices:number[]; group_id:string; status:string; role:string;
+  target?:{key:string|null};
   experimental:number|null; prediction:number|null;
   display:{ x:number|null; experimental:number|null; prediction:number|null };
   display_uncertainty:number|null|{low?:number;high?:number};
@@ -122,8 +124,14 @@ export const api = {
       edit_seq:sim.edit_seq,draft_ref:sim.draft_ref,cursor}),
   scope: (session:string,sim:Simulation,parent_id:string,cursor:string|null,limit=256) =>
     call<Page<Node>>('scope_page',{session,...simIds(sim),scope_version:sim.scope_version,parent_id,cursor,limit}),
-  apply: (session:string,sim:Simulation,edit_seq:number,rows:RowRef[],mechanism_ids:string[]) =>
-    call<Simulation>('apply_draft',{session,intent:key(),simulation:simWrite(sim),edit_seq,base_ref:sim.draft_ref,rows,mechanism_ids}),
+  gridSettings: (session:string,sim:Simulation) =>
+    call<GridSettings>('grid_settings',{session,simulation:simWrite(sim),edit_seq:sim.edit_seq,draft_ref:sim.draft_ref}),
+  gridPreview: (session:string,sim:Simulation,change:GridChange,cursor:string|null=null) =>
+    call<GridPreview>('grid_preview',{scope:{session,simulation:simWrite(sim),edit_seq:sim.edit_seq,draft_ref:sim.draft_ref},
+      change,cursor}),
+  apply: (session:string,sim:Simulation,edit_seq:number,rows:RowRef[],mechanism_ids:string[],grid_change?:GridChange) =>
+    call<Simulation>('apply_draft',{session,intent:key(),simulation:simWrite(sim),edit_seq,base_ref:sim.draft_ref,
+      rows,mechanism_ids,grid_change}),
   check: (session:string,sim:Simulation,edit_seq:number) =>
     call<PlanHead>('check_plan',{session,intent:key(),simulation:simWrite(sim),edit_seq}),
   tasks: (session:string,plan:PlanKey,cursor:string|null=null) =>

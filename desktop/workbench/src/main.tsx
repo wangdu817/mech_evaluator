@@ -11,11 +11,13 @@ import {collectProject,mergeSimulations,recentProjects,type ProjectView,type Sav
 import {executionReducer,mayStart} from './state/execution';
 import {locateTask} from './review/navigation';
 import {ResultLibrary} from './results/Library';
+import {GridPanel} from './extensions/grid/GridPanel';
+import type {GridChange} from './extensions/grid';
 
 const phases:Record<string,string>={accepted:'已受理',dispatching:'派发',running:'求解',scoring:'评分',plotting:'绘图',completed:'完成',
   failed:'失败',cancelled:'已取消',partial:'部分提交',indeterminate:'待对账'};
 const active=new Set(['accepted','dispatching','running','scoring','plotting']);
-const labels={home:'开始',scope:'工况范围',plan:'检查与运行',plot:'图表',results:'成果库',compare:'比较'};
+const labels={home:'开始',scope:'工况范围',grid:'加密与工作量',plan:'检查与运行',plot:'图表',results:'成果库',compare:'比较'};
 type Tab=keyof typeof labels;
 type Draft={base:string;rows:Map<string,RowRef>;mechanisms:string[];seq:number;known:boolean;dirty:boolean};
 type Dialog='save'|'confirm'|'cancel'|'open'|'leave'|'new_project'|'new_simulation'|'copy_simulation'|ArchiveKind|null;
@@ -28,6 +30,7 @@ function App(){
   const project=projectView?.project_id===projectId?projectView:null;
   const sims=mergeSimulations(project,state?.simulations??[]),results=state?.results??[];
   const [tab,setTab]=useState<Tab>('home'),[bId,setB]=useState(''),[cId,setC]=useState('');
+  const [gridOpened,setGridOpened]=useState(''),[gridPendingBinding,setGridPendingBinding]=useState('');
   const [execution,dispatchExecution]=useReducer(executionReducer,null);
   const [localLive,setLocalLive]=useState<Simulation|null>(null),[configuring,setConfiguring]=useState(false);
   const [external,setExternal]=useState<ResultHead|null>(null);
@@ -67,7 +70,14 @@ function App(){
   const alert=fault??workspace.fault;
   const bKey=b?b.project_id+'|'+b.simulation_id:'';
   const binding=b?JSON.stringify([session,generation,bKey,b.scope_version,b.draft_ref,b.edit_seq,b.logical_revision,b.expected_revision]):'';
-  const startReady=!!b&&mayStart(execution,binding,b.edit_seq,!!draft?.dirty);
+  const gridKey=session+'|'+bKey;
+  const gridDirty=!!binding&&gridPendingBinding===binding;
+  const draftDirty=!!draft?.dirty||gridDirty;
+  const startReady=!!b&&mayStart(execution,binding,b.edit_seq,draftDirty);
+  const onGridPending=useCallback((pending:boolean)=>{
+    setGridPendingBinding(current=>pending?binding:current===binding?'':current);
+  },[binding]);
+  useEffect(()=>{if(tab==='grid'&&bKey)setGridOpened(gridKey);},[tab,gridKey]);
   const currentBinding=useRef(binding), scopeRequest=useRef<AbortController|null>(null);
   const [renderedBinding,setRenderedBinding]=useState('');
   currentBinding.current=binding;
@@ -185,10 +195,25 @@ function App(){
       if(operationCurrent(binding)){remember({...draft,base:answer.draft_ref,dirty:false});setNotice('B 已应用，等待检查');}
       await workspace.refresh();});
   }
+  async function applyGrid(change:GridChange){
+    if(!b||!draft?.known||draft.dirty||draft.base!==b.draft_ref||grid.disabled||locked.current)return false;
+    let applied=false;
+    await transact(async()=>{
+      const answer=await api.apply(session,b,Math.max(draft.seq,b.edit_seq)+1,[...draft.rows.values()],draft.mechanisms,change);
+      if(operationCurrent(binding)){
+        const next={...b,...answer,plan_id:null};
+        remember({...draft,base:next.draft_ref,seq:next.edit_seq,dirty:false});
+        setLocalLive(next);setChecked(null);startIntent.current=null;
+        setNotice('B 网格已应用，等待检查');applied=true;
+      }
+      await workspace.refresh();
+    });
+    return applied;
+  }
   const key=(plan:PlanHead):PlanKey=>({project_id:b!.project_id,simulation_id:b!.simulation_id,
     plan_id:plan.plan_id,config_digest:plan.config_digest,expected_revision:plan.expected_revision});
   function check(){
-    if(!b||!draft||draft.dirty||draft.base!==b.draft_ref||!editable||scopeLoading||!!scope?.preview)return;
+    if(!b||!draft||draftDirty||draft.base!==b.draft_ref||!editable||scopeLoading||!!scope?.preview)return;
     void transact(async()=>{
       const plan=await api.check(session,b,b.edit_seq);
       if(!operationCurrent(binding))return;
@@ -214,7 +239,7 @@ function App(){
     });
   }
   function start(){
-    if(!b||!mayStart(execution,binding,b.edit_seq,!!draft?.dirty)||!editable)return;
+    if(!b||!mayStart(execution,binding,b.edit_seq,draftDirty)||!editable)return;
     const plan=execution.plan;
     const intent=startIntent.current??crypto.randomUUID();startIntent.current=intent;
     void transact(async()=>{
@@ -304,7 +329,7 @@ function App(){
       setExternal(answer);setC(answer.result_id);setTab('plot');await workspace.refresh();});
   }
   function save(){
-    if(!b||draft?.dirty||!editable)return;setDialog(null);
+    if(!b||draftDirty||!editable)return;setDialog(null);
     void transact(async()=>{await api.save(session,b,attach&&c&&c.run_id===a?.run_id?[c]:[]);setNotice('项目已保存');reloadProject();await workspace.refresh();});
   }
   function compare(){
@@ -323,17 +348,17 @@ function App(){
     <header className="object-strip">
       <Slot badge="项" label="项目" status={project?.logical_revision??'—'}
         name={<>{project?.name??'未打开项目'}<small>附件 {state?.attachments.count??'—'}</small></>}>
-        <button onClick={()=>{setAttach(false);setDialog('save');}} disabled={!editable||!b||draft?.dirty}>保存项目…</button>
+        <button onClick={()=>{setAttach(false);setDialog('save');}} disabled={!editable||!b||draftDirty}>保存项目…</button>
         <button className="flat" onClick={()=>setTab('home')}>开始</button>
         <button className="flat" disabled={!project||!canWrite} onClick={()=>setDialog('copy_project')}>另存…</button>
       </Slot>
-      <Slot badge="B" label="编辑模拟 B" status={conflict?'修订冲突':draft?.dirty?'待应用':startReady?'已确认':checked?'已检查':draft?.known?'已应用':selected?'待配置':'未选择'}
+      <Slot badge="B" label="编辑模拟 B" status={conflict?'修订冲突':draftDirty?'待应用':startReady?'已确认':checked?'已检查':draft?.known?'已应用':selected?'待配置':'未选择'}
         name={<><select aria-label="切换编辑模拟 B" value={selected?.simulation_id??''} onChange={e=>selectSimulation(e.target.value)}>
           {!sims.length&&<option value="">无模拟</option>}
           {sims.map(item=><option key={item.simulation_id} value={item.simulation_id}>{item.name}</option>)}</select>
         <small>{sameScope?(scope?.preview?scope.preview.selected??'—':draft?.rows.size??'—'):'—'} 行 · {scopeLoading?'—':draft?.mechanisms.length??'—'} 机理</small></>}>
         <button disabled={grid.disabled||!draft?.dirty} onClick={apply}>应用 B</button>
-        <button disabled={grid.disabled||!draft?.known||draft?.dirty||draft.base!==b?.draft_ref} onClick={check}>检查 B</button>
+        <button disabled={grid.disabled||!draft?.known||draftDirty||draft.base!==b?.draft_ref} onClick={check}>检查 B</button>
         {conflict?<button onClick={()=>{if(window.confirm('放弃本地选择，读取 B 的新登记代？'))restore(false);}}>读取新代</button>
           :<button className="flat" onClick={()=>setTab('scope')}>范围</button>}
       </Slot>
@@ -375,7 +400,7 @@ function App(){
         </div>
         {tab==='home'&&<StartPage projects={recent} current={advertised} online={canWrite}
           onOpen={selectProject} onNew={()=>setDialog('new_project')}
-          onWorkspace={()=>draft?.dirty?setDialog('leave'):void chooseWorkspace()} onResult={()=>openResult('result_file')}/>}
+          onWorkspace={()=>draftDirty?setDialog('leave'):void chooseWorkspace()} onResult={()=>openResult('result_file')}/>}
         {tab==='scope'&&(!project?<div className="empty"><h2>打开项目</h2><button onClick={()=>setTab('home')}>返回开始页</button></div>
           :!selected?<div className="empty"><h2>{project.name}</h2><p>项目为空。新建首个模拟开始编辑。</p>
             <button className="primary" disabled={!editable} onClick={()=>setDialog('new_simulation')}>新建模拟…</button></div>
@@ -399,10 +424,16 @@ function App(){
           <ScopeGrid key={bKey} simulation={b?.simulation_id??''} {...grid} filter={filter} setFilter={setFilter} onFiltered={onFiltered} reveal={reveal} onApply={apply}
             onDiscard={()=>{if(draft?.dirty)restore(true);}}/>
         </>)}
+        {b&&(tab==='grid'||gridOpened===gridKey)&&<div className="grid-tab" hidden={tab!=='grid'}>
+          <GridPanel key={gridKey} session={session} simulation={b} disabled={grid.disabled||tab!=='grid'}
+            pendingSelection={!!draft?.dirty||!draft?.known} onPendingChange={onGridPending}
+            onApply={applyGrid} onCheck={()=>{setTab('plan');check();}}/>
+        </div>}
+        {tab==='grid'&&!b&&<div className="empty"><h2>加密与工作量</h2><p>配置模拟 B 后可核算加密成本。</p></div>}
         {tab==='plan'&&<section className="plan-view"><h2>编辑模拟 B · 检查与运行</h2>
           {checked?<><div className="plan-counters">{Object.entries(checked.totals).map(([k,v])=><span key={k} className="chip">{k} · {v}</span>)}</div>
             <p>冻结计划 {shortId(checked.plan_id)} · 编辑代 {checked.edit_seq} · {checked.task_count} 项</p>
-            <div className="button-line"><button disabled={!editable||!checked.task_count||!!draft?.dirty} onClick={()=>setDialog('confirm')}>确认计划…</button>
+            <div className="button-line"><button disabled={!editable||!checked.task_count||draftDirty} onClick={()=>setDialog('confirm')}>确认计划…</button>
               <button className="primary" disabled={!editable||!startReady} onClick={start}>运行 B 计划</button></div>
             <table className="tasks"><thead><tr><th>任务 ID</th><th>机理</th><th>原始行</th><th>分区</th><th>原因</th></tr></thead>
               <tbody>{tasks.map(item=><tr key={item.task_id}><td title={item.task_id}>{shortId(item.task_id)}</td><td>{item.mechanism_id}</td>
@@ -450,7 +481,7 @@ function App(){
     </footer>
     {alert&&!full&&<div className="fault-toast" role="status"><strong>{alert.code}</strong> {alert.reason}
       <button className="flat" onClick={()=>{setDrawer(true);setExpanded(true);}}>详情</button></div>}
-    {dialog==='confirm'&&checked&&<Modal title="确认 B 的冻结计划" onClose={()=>setDialog(null)} footer={<button className="primary" onClick={()=>{if(b&&checked.edit_seq===b.edit_seq&&!draft?.dirty){dispatchExecution({type:'confirm',plan:{head:checked,key:key(checked),binding}});startIntent.current=null;}setDialog(null);}}>确认计划</button>}>
+    {dialog==='confirm'&&checked&&<Modal title="确认 B 的冻结计划" onClose={()=>setDialog(null)} footer={<button className="primary" onClick={()=>{if(b&&checked.edit_seq===b.edit_seq&&!draftDirty){dispatchExecution({type:'confirm',plan:{head:checked,key:key(checked),binding}});startIntent.current=null;}setDialog(null);}}>确认计划</button>}>
       <div className="simple-dialog"><p>计划 {shortId(checked.plan_id)} · B 编辑代 {checked.edit_seq} · 新求解 {checked.totals.Q} 项</p></div></Modal>}
     {dialog==='save'&&<Modal title="保存项目" onClose={()=>setDialog(null)} footer={<button className="primary" onClick={save}>确认保存</button>}>
       <div className="simple-dialog"><p>{project?.name} · {project?.logical_revision} · 已有附件 {state?.attachments.count??0}</p>

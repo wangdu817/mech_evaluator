@@ -156,3 +156,25 @@ dialog::backdrop{background:#161e2c69}.dialog-header{min-height:52px;padding:0 1
 .project-form fieldset{border:1px solid var(--line)}
 .archive-item{overflow-wrap:anywhere}
 #located-log{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0}
+
+.grid-tab:not([hidden]){display:flex;min-height:0;flex:1}
+.grid-view{flex:1;padding:16px 18px;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.grid-view h2,.grid-view p{margin:0}
+.grid-view header{display:grid;gap:5px}
+.grid-settings{margin:0;border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.grid-settings legend{padding:0 6px;font-weight:600}
+.grid-fields,.grid-toolbar,.grid-summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.grid-fields+.grid-fields{margin-top:10px}
+.grid-fields label{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.grid-fields input[type=number]{width:7.5em}
+.grid-view input,.grid-view select{min-height:28px}
+.grid-view input[type=checkbox]{min-height:0}
+.grid-toolbar{min-height:32px}
+.grid-toolbar>span:first-child{font-weight:600}
+.grid-summary{border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-variant-numeric:tabular-nums}
+.grid-table-wrap{overflow:auto;min-height:96px}
+.grid-accounting{width:100%;border-collapse:collapse;min-width:680px;font-variant-numeric:tabular-nums}
+.grid-accounting th,.grid-accounting td{text-align:left;vertical-align:top;padding:5px 8px;border-bottom:1px solid var(--line)}
+.grid-accounting thead tr{height:28px}
+.grid-accounting small{display:block;color:var(--muted);font-weight:400}
+.grid-accounting details summary{cursor:pointer}

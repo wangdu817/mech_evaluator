@@ -8,6 +8,8 @@ scope_page
 scope_summary
 draft_selection_page
 apply_draft
+grid_settings
+grid_preview
 check_plan
 plan_page
 start_run

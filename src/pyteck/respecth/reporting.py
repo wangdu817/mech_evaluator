@@ -17,7 +17,7 @@ import numpy as np
 from .evaluation import comparison_rows
 from .atomic_io import atomic_json
 from .units import from_si, to_si
-from .plot_slices import display_unit, plot_definition, safe_text, series_identity, validate_plot_union
+from .plot_slices import AXIS_UNITS, display_unit, plot_definition, safe_text, series_identity, validate_plot_union
 
 
 def summarize_run(manifest):
@@ -283,22 +283,32 @@ def _plot_series(ax, experiment, series, rows, colors, config, condition_style="
     sid, identity = series_identity(experiment, series, **identity_args)
     if not hasattr(ax, "_series_legend"):
         ax._series_legend = {}
+    units = {"x": "K⁻¹" if reciprocal and series.scan_name == "temperature" else AXIS_UNITS.get(series.scan_name),
+             "original_x": AXIS_UNITS.get(series.scan_name), "y": unit, "original_y": series.units}
+    series_denominator = config.get("_series_denominators", {}).get((experiment.id, series.id))
+    def reference(row):
+        return {"case_id": row.get("case_id"), "point_index": row.get("point_index"),
+                "role": row["role"], "retained_prediction_si": row.get("predicted"),
+                "target": config.get("_target_keys", {}).get((row.get("case_id"), series.id, row.get("point_index"),
+                                                               row["scan_value"] if row["role"] == "plotting" else None)),
+                "ignition_criterion": row.get("ignition_criterion")}
     if sid not in ax._series_legend:
         known = bool(np.isfinite(uncertainty).any())
         handle = ax.errorbar(x, measured, yerr=uncertainty if known else None,
                     fmt=marker, markersize=4, linestyle="none", color=condition_color if condition_color is not None else "black",
                     alpha=.65, capsize=2, label='Exp.' + suffix)
         ax._series_legend[sid] = (handle, 'Exp.' + suffix)
-        cases_by_point = {}
+        observations = defaultdict(list)
         for row in rows:
-            cases_by_point.setdefault(row.get("point_index"), row.get("case_id"))
+            if row["series_id"] == series.id and row["role"] == "scoring":
+                observations[row["point_index"]].append(reference(row))
         _record_plot_points(ax, experiment, series, label.strip() or "Experiment", x, measured,
-            details={"series_id": sid, "identity": identity, "units": {"y": unit, "original_y": series.units},
+            details={"series_id": sid, "identity": identity, "units": units,
+                     "required_observations": series_denominator, "roles": [["observed"] for _ in x],
                      "original_x": list(series.x), "original_y": list(series.raw_values), "si_y": list(series.y),
                      "point_indices": list(series.point_indices),
                      "uncertainty": [None if value is None else from_si(value, unit) for value in series.uncertainty],
-                     "point_references": [{"point_index": point, "case_id": cases_by_point.get(point)}
-                         for point in series.point_indices],
+                     "point_references": [observations[point] for point in series.point_indices],
                      "status": ["observed"] * len(x)})
     styles = ["-", "--", "-.", ":", (0, (5, 1)), (0, (3, 1, 1, 1, 1, 1))]
     for mechanism_index, (mechanism, color) in enumerate(colors.items()):
@@ -327,10 +337,7 @@ def _plot_series(ax, experiment, series, rows, colors, config, condition_style="
                 ys.append(from_si(value, unit) if value is not None else np.nan)
                 reasons.append([safe_text(row.get("reason")) for row in batch if row.get("reason")])
                 statuses.append([row["status"] for row in batch])
-                refs.append([{"case_id": row.get("case_id"), "point_index": row.get("point_index"),
-                              "role": row["role"], "retained_prediction_si": row.get("predicted"),
-                              "target": config.get("_target_keys", {}).get(
-                                  (row.get("case_id"), series.id, row.get("point_index")))} for row in batch])
+                refs.append([reference(row) for row in batch])
             if not xs:
                 continue
             plotted = _x(xs, series.scan_name, reciprocal)
@@ -343,8 +350,20 @@ def _plot_series(ax, experiment, series, rows, colors, config, condition_style="
                     linestyle=styles[config.get("_mechanism_indices", {}).get(mechanism, mechanism_index) % len(styles)] if condition_color is not None else condition_style,
                     marker="None", linewidth=config.get("linewidth", 1.5), label=text)
                 ax._series_legend[sid] = (handle, text)
+            markers = [i for i, group in enumerate(refs)
+                       if math.isfinite(ys[i]) and any(item["role"] == "plotting" for item in group)]
+            failures = [i for i, value in enumerate(ys) if not math.isfinite(value)]
+            marker_color = color if condition_color is None else condition_color
+            if markers:
+                ax.scatter(plotted[markers], np.asarray(ys)[markers], marker="D", s=12, color=marker_color, zorder=3)
+            if failures:
+                ax.scatter(plotted[failures], np.full(len(failures), .025), transform=ax.get_xaxis_transform(),
+                           marker="x", s=16, color=marker_color, zorder=3)
             _record_plot_points(ax, experiment, series, legend, plotted[order], np.asarray(ys)[order],
-                details={"series_id": sid, "identity": identity, "units": {"y": unit, "original_y": series.units},
+                details={"series_id": sid, "identity": identity, "units": units,
+                         "required_observations": series_denominator,
+                         "roles": [sorted({"densified" if item["role"] == "plotting" else item["role"]
+                                           for item in refs[i]}) for i in order],
                          "original_x": [xs[i] for i in order],
                          "original_y": [from_si(raw_values[i], series.units) if raw_values[i] is not None else None for i in order],
                          "si_y": [raw_values[i] for i in order],
@@ -751,9 +770,20 @@ def render_figures(experiments, results, figure_config=None, *, progress=None, s
     for row in rows: indexed[row['series_id']].append(row)
     config['_rows_by_series']=indexed
     config['_mechanism_revisions'] = {case.id: case.mechanism.sha256 for case in cases}
-    config['_target_keys'] = {(case.id, target.get('series_id', target['key']), point): target['key']
-                               for case in cases for target in case.targets
-                               for point in target.get('point_indices', []) or [-1]}
+    target_keys = {}
+    frozen_observations = defaultdict(set)
+    for case in cases:
+        for target in case.targets:
+            series_id, role = target.get("series_id", target["key"]), target.get("role", case.role)
+            if role == "scoring" and target["key"] != "temperature_at_fixed_time":
+                for point in target["point_indices"]:
+                    target_keys[case.id, series_id, point, None] = target["key"]
+                    frozen_observations[case.experiment_id, series_id].add(point)
+            elif role == "plotting":
+                target_keys[case.id, series_id, -1, target.get("coordinate", case.condition.scan_value)] = target["key"]
+    config["_target_keys"] = target_keys
+    config["_series_denominators"] = {key: len(value) for key, value in frozen_observations.items()}
+    config["_required_observations"] = sum(config["_series_denominators"].values())
     for job in macro_jobs:
         semantics = _macro_semantics([job], indexed, config)
         validate_plot_union([], semantics, mode="free", require_known=job["composite"])
@@ -897,15 +927,24 @@ def _record_plot_points(ax, experiment, series, label, x, y, *, details=None):
 def _save_plot_points(fig, path):
     with path.open('w', encoding='utf-8-sig', newline='') as stream:
         writer = csv.writer(stream)
-        writer.writerow(['子图', 'XML', 'set', '曲线ID', '曲线', 'X轴（含单位）', 'Y轴（含单位）', 'X', 'Y'])
+        writer.writerow(['子图', 'XML', 'set', '曲线ID', '曲线', 'X轴（含单位）', 'Y轴（含单位）', 'X', 'Y',
+                         '系列身份', '角色', '目标键', '点火判据', '系列评分分母'])
         for panel, ax in enumerate(fig.axes, 1):
             if not ax.get_visible():
                 continue
-            for source, group, series, label, xs, ys in getattr(ax, '_plot_points', []):
-                for x, y in zip(xs, ys):
+            for record, details in zip(getattr(ax, '_plot_points', []), getattr(ax, '_plot_contract', [])):
+                source, group, series, label, xs, ys = record
+                references, roles = details.get("point_references"), details.get("roles")
+                for index, (x, y) in enumerate(zip(xs, ys)):
                     if math.isfinite(x) and math.isfinite(y):
+                        refs = references[index] if references else []
+                        targets = sorted({item["target"] for item in refs if item["target"]})
                         writer.writerow([panel, source, group, series, label,
-                                         ax.get_xlabel(), ax.get_ylabel(), float(x), float(y)])
+                                         ax.get_xlabel(), ax.get_ylabel(), float(x), float(y),
+                                         details["series_id"], "|".join(roles[index]) if roles else "",
+                                         "|".join(targets), json.dumps(details.get("identity", {}).get("criterion"),
+                                                                         ensure_ascii=False),
+                                         details.get("required_observations")])
 
 
 def _save_figure(fig, directory, stem, config):
@@ -940,5 +979,6 @@ def _save_figure(fig, directory, stem, config):
                        "series": curves})
     atomic_json(directory / f'{stem}.points.json',
                 {"schema_version": 1, "definition": plot_definition(config.get("_generation"), series_ids, config),
+                 "denominator": {"required_observations": config.get("_required_observations")},
                  "panels": panels})
     return paths

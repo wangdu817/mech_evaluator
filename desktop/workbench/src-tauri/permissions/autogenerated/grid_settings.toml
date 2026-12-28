@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-grid-settings"
+description = "Enables the grid_settings command without any pre-configured scope."
+commands.allow = ["grid_settings"]
+
+[[permission]]
+identifier = "deny-grid-settings"
+description = "Denies the grid_settings command without any pre-configured scope."
+commands.deny = ["grid_settings"]

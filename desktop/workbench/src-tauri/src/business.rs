@@ -162,7 +162,7 @@ impl PlanKey {
 #[serde(deny_unknown_fields)]
 pub struct ApplyInput {
     session: String, intent: String, simulation: Simulation, edit_seq: u64, base_ref: String,
-    rows: Vec<RowRef>, mechanism_ids: Vec<String>,
+    rows: Vec<RowRef>, mechanism_ids: Vec<String>, grid_change: Option<GridChange>,
 }
 
 #[tauri::command]
@@ -175,8 +175,9 @@ pub async fn apply_draft(window: WebviewWindow, host: State<'_, Host>, input: Ap
     let current = host.session(&window, &input.session)?;
     write_gate(&host, &input.session, &input.intent)?;
     blocking(move || {
+        let settings = input.grid_change.map_or_else(|| json!({}), |change| json!({"grid_change": change}));
         let registered_draft = json!({"base_ref":input.base_ref,"rows":input.rows,
-                                    "mechanism_ids":input.mechanism_ids,"settings":{}});
+                                    "mechanism_ids":input.mechanism_ids,"settings":settings});
         let serialized = serde_json::to_string(&registered_draft)
             .map_err(|_| local_fault("InvalidRequest", "Could not encode selection"))?;
         let connection = current.connection()?;
@@ -207,6 +208,32 @@ pub async fn apply_draft(window: WebviewWindow, host: State<'_, Host>, input: Ap
         connection.rpc("draft.apply", input.simulation.identities(), Some(input.intent),
             json!({"edit_seq":input.edit_seq,"parts_ref":parts_ref}))
     }).await
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GridChange { mechanism_id: Option<String>, options: Value }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridScope { session: String, simulation: Simulation, edit_seq: u64, draft_ref: String }
+
+#[tauri::command]
+pub async fn grid_settings(window: WebviewWindow, host: State<'_, Host>, input: GridScope) -> Result<Value, Fault> {
+    call(window, &host, input.session, "grid.settings", input.simulation.identities(), None,
+        json!({"edit_seq":input.edit_seq,"draft_ref":input.draft_ref})).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridPreview { scope: GridScope, change: GridChange, cursor: Option<String> }
+
+#[tauri::command]
+pub async fn grid_preview(window: WebviewWindow, host: State<'_, Host>, input: GridPreview) -> Result<Value, Fault> {
+    let scope = input.scope;
+    let mut data = json!({"edit_seq":scope.edit_seq,"draft_ref":scope.draft_ref,"change":input.change,"limit":24});
+    if let Some(cursor) = input.cursor { data["cursor"] = json!(cursor); }
+    call(window, &host, scope.session, "grid.preview", scope.simulation.identities(), None, data).await
 }
 
 #[derive(Deserialize)]

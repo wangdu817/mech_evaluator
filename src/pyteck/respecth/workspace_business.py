@@ -200,6 +200,7 @@ class WorkspaceBusiness:
         reads = {
             "scope.page": self.scope_page, "scope.summary": self.scope_summary, "plan.page": self.plan_page,
             "draft.status": self.draft_status, "draft.selection.page": self.draft_selection_page,
+            "grid.settings": self.grid_settings, "grid.preview": self.grid_preview,
             "result.slice": self.result_slice, "result.compare": self.result_compare,
             "result.inspect": self.result_inspect, "result.files": self.result_files,
             "attempt.status": self.attempt_status, "receipt.get": self.receipt_get,
@@ -435,8 +436,13 @@ class WorkspaceBusiness:
         data = config.to_dict()
         settings = draft.get("settings", {})
         if not isinstance(settings, dict) or settings.keys() - {
-                "solver", "grid", "figure", "scoring", "workers", "flame_workers", "task_timeout_seconds"}:
+                "solver", "grid", "grid_change", "figure", "scoring", "workers", "flame_workers", "task_timeout_seconds"}:
             invalid("settings", "Settings delta contains an unsupported field")
+        if "grid_change" in settings:
+            if "grid" in settings:
+                invalid("grid_change", "Supply only one grid update")
+            data = self._grid_change(config, settings["grid_change"]).to_dict()
+            settings = {name: value for name, value in settings.items() if name != "grid_change"}
         data.update(settings, schema_version=2, selector=selector)
         return config_wire(data, self.root)
 
@@ -484,6 +490,9 @@ class WorkspaceBusiness:
         else:
             draft = data["draft"]
         planner = PlanService.restore(sim.get("planner", {}), simulation_id=sim["simulation_id"])
+        if (isinstance(draft, dict) and isinstance(draft.get("settings"), dict)
+                and "grid_change" in draft["settings"] and seq == sim["edit_seq"]):
+            conflict("PlanStale", "edit_seq", sim["edit_seq"] + 1, seq, "draft")
         config = self._config(self._draft_config(draft, sim, planner))
         planner.apply(config, edit_seq=seq, revision=sim["revision"])
         scope = self._scope(config)
@@ -503,6 +512,56 @@ class WorkspaceBusiness:
         _, sim = self._simulation(request, state)
         return {"edit_seq": sim["edit_seq"], "expected_revision": sim["revision"],
                 "logical_revision": sim["logical_revision"], "draft_ref": sim.get("draft_ref")}
+
+    @staticmethod
+    def _grid_change(config, change):
+        from .workload import grid_change
+
+        try:
+            return grid_change(config, change)
+        except (ValueError, TypeError, OverflowError) as error:
+            invalid("grid", str(error))
+
+    def _grid_context(self, request, state, data):
+        _, sim = self._simulation(request, state)
+        self._require_revision(request, sim)
+        self._edit_seq(data, sim)
+        if data["draft_ref"] != sim.get("draft_ref"):
+            conflict("PlanStale", "draft_ref", sim.get("draft_ref"), data["draft_ref"], "draft")
+        planner = PlanService.restore(sim["planner"], simulation_id=sim["simulation_id"])
+        return sim, planner._draft[0]
+
+    def grid_settings(self, request, state):
+        data = payload(request, ("edit_seq", "draft_ref"))
+        _, config = self._grid_context(request, state, data)
+        return public_data({"schema_version": 1, "draft_ref": data["draft_ref"], "edit_seq": data["edit_seq"],
+                            "global_grid": config.grid, "mechanisms": [
+                                {"id": item["id"], "grid": item.get("grid")} for item in config.mechanisms]})
+
+    def grid_preview(self, request, state):
+        from .workload import compare_grid_workload
+
+        data = payload(request, ("edit_seq", "draft_ref", "change"), ("cursor", "limit"))
+        sim, config = self._grid_context(request, state, data)
+        proposed = self._grid_change(config, data["change"])
+        # A speculative grid edit has no authority to discover commercial installations.
+        if config.solver["backend"] != "cantera":
+            raise WorkspaceError("NotAvailable", phase="plan", field="grid",
+                                 reason="Grid workload preview is available for Cantera; check explicitly for other backends")
+        if any(attempt["output"] == config.output and attempt["phase"] in _ACTIVE
+               for attempt in state.get("attempts", {}).values()):
+            raise WorkspaceError("WorkspaceActive", phase="plan", field="output", retryable=True)
+        self._certify_compute()
+        self._validate_input_references(config)
+        try:
+            comparison = compare_grid_workload(config, proposed, edit_seq=data["edit_seq"],
+                                               expected_revision=sim["revision"], simulation_id=sim["simulation_id"])
+        except (ValueError, OSError) as error:
+            invalid("grid", public_data(str(error)))
+        rows = comparison.pop("groups")
+        version = digest([data["draft_ref"], data["change"], comparison, rows])
+        return {**public_data(comparison), **page(rows, version, data, budget=MAX_BODY - 8192),
+                "draft_ref": data["draft_ref"], "edit_seq": data["edit_seq"]}
 
     def draft_selection_page(self, request, state):
         fields = ("edit_seq", "draft_ref", "scope_version", "project_revision")

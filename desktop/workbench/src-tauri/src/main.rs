@@ -6,7 +6,7 @@ mod business;
 mod projects;
 mod resources;
 
-use business::{choose_resource, scope_summary, apply_draft, check_plan, plan_page, start_run, cancel_attempt, skip_task,
+use business::{choose_resource, scope_summary, grid_settings, grid_preview, apply_draft, check_plan, plan_page, start_run, cancel_attempt, skip_task,
                save_project, open_result, result_slice, score_result, redraw_result, compare_results};
 
 use projects::{open_project, create_project, create_simulation, configure_draft, preview_archive, save_as_project, export_project, save_settings};
@@ -397,7 +397,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Host { root, session: Mutex::default(), resources: Mutex::default(), theme_epoch: theme_epoch.clone() })
         .invoke_handler(tauri::generate_handler![frame_ready, connect_workspace, workspace_snapshot,
-            draft_selection_page, scope_page, scope_summary, watch_events, ack_events, choose_resource, apply_draft, check_plan,
+            draft_selection_page, scope_page, scope_summary, watch_events, ack_events, choose_resource, grid_settings, grid_preview, apply_draft, check_plan,
             plan_page, start_run, cancel_attempt, skip_task, save_project, open_result, result_slice,
             score_result, redraw_result, compare_results,
             open_project, create_project, create_simulation, configure_draft, preview_archive, save_as_project, export_project, save_settings])

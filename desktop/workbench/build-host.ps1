@@ -1,8 +1,8 @@
 param([Parameter(Mandatory)] [string] $Stage,[switch] $Bundle,[switch] $Release,[string] $PairedWebView)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath $Stage).Path
-if($root -notmatch '^E:\\ptwork\\runs\\t09-[a-z0-9-]+$'){throw 'Create an exclusive E:\ptwork\runs\t09-* stage first'}
-if($root -notmatch '^E:\\ptwork\\runs\\t09-[a-z0-9-]+$'){throw 'Use a private t09-* build root'}
+if($root -notmatch '^E:\\ptwork\\runs\\t(?:09|11)-[a-z0-9-]+$'){throw 'Create an exclusive E:\ptwork\runs\t11-* stage first'}
+if($root -notmatch '^E:\\ptwork\\runs\\t(?:09|11)-[a-z0-9-]+$'){throw 'Use a private t11-* build root'}
 if(!$PSScriptRoot.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)){throw 'Run this script from a source copy inside the build root'}
 $env:CARGO_HOME="$root\cargo"
 $env:CARGO_TARGET_DIR="$root\target"

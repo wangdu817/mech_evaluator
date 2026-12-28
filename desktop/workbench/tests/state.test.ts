@@ -2,6 +2,7 @@ import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import {executionReducer,mayStart} from '../src/state/execution';
 import {collectProject,recentProjects,type ProjectPage} from '../src/projects/model';
+import {previewCurrent} from '../src/extensions/grid';
 import {previewPaste,rowKey} from '../src/scope/paste';
 import type {Attempt,PlanHead} from '../src/bridge/client';
 
@@ -39,4 +40,16 @@ test('paste matches only exact visible physical row identities and removes dupli
   const other={...row,group_id:'other'};
   const result=previewPaste([rowKey(row),rowKey(row),rowKey(other)].join('\n'),[row]);
   assert.deepEqual(result.matches,[row]);assert.deepEqual(result.rejected,[rowKey(other)]);
+});
+
+test('grid preview is bound to the applied draft and the exact pending change',()=>{
+  const draft={draft_ref:'baseline-A',edit_seq:4};
+  assert.equal(previewCurrent(draft,draft,'local-max-gap-200','local-max-gap-200'),true);
+  assert.equal(previewCurrent(draft,draft,'local-max-gap-200','local-max-gap-100'),false);
+  assert.equal(previewCurrent(draft,{...draft,draft_ref:'baseline-B'},'local','local'),false);
+  assert.equal(previewCurrent(draft,{...draft,edit_seq:5},'local','local'),false);
+  const confirmed=executionReducer(null,{type:'confirm',plan});
+  assert.equal(mayStart(confirmed,plan.binding,4,true),false);
+  assert.equal(mayStart(confirmed,plan.binding,5,false),false);
+  assert.equal(confirmed?.plan,plan);
 });
